@@ -1,7 +1,7 @@
 import type { Address, Attachment, Message, ThreadDetail } from "@/lib/mail/types";
 
 /** Stands in for whoever is signed in; the demo provider swaps it at read time. */
-export const OWNER_EMAIL = "ada@redakt.local";
+export const OWNER_EMAIL = "you@example.com";
 
 const ada: Address = { name: "Ada Meridian", email: OWNER_EMAIL };
 
