@@ -50,6 +50,7 @@ import {
   persistThreadCollection,
   persistThreadStarred,
   persistThreadUnread,
+  applyRecentThreadChanges,
 } from "@/lib/mail/thread-state";
 import type { FolderCounts } from "@/lib/mail/folder-counts";
 import { defaultSenderEmail, ownAddressList } from "@/lib/mail/identity";
@@ -1472,7 +1473,9 @@ function FolderResults({
     sendPendingNow,
     settlePendingSend,
   } = useMailShell();
-  const [threads, setThreads] = useState(initialPage.threads);
+  const [threads, setThreads] = useState(() =>
+    applyRecentThreadChanges(account.id, folder, initialPage.threads),
+  );
   const [hasMore, setHasMore] = useState(initialPage.hasMore);
   const [sourcePage, setSourcePage] = useState(initialPage);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -1542,7 +1545,7 @@ function FolderResults({
 
   if (sourcePage !== initialPage) {
     setSourcePage(initialPage);
-    setThreads(initialPage.threads);
+    setThreads(applyRecentThreadChanges(account.id, folder, initialPage.threads));
     setHasMore(initialPage.hasMore);
   }
 
