@@ -149,12 +149,12 @@ export function AppearanceSettings() {
           />
         </SettingsField>
         <ToggleSetting
-          id="redakt-footer"
+          id="remail-footer"
           label="Add Remail footer"
           description="Include “Sent from Remail” in new messages and replies."
-          checked={preferences.includeRedaktFooter}
+          checked={preferences.includeRemailFooter}
           disabled={saving}
-          onChange={(includeRedaktFooter) => void save({ includeRedaktFooter })}
+          onChange={(includeRemailFooter) => void save({ includeRemailFooter })}
         />
       </SettingsCard>
 

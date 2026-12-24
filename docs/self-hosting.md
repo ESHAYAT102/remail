@@ -2,25 +2,25 @@
 
 ## Recommendation
 
-Split the product from the MX. Same shape for Redakt Cloud and for people who self-host.
+Split the product from the MX. Same shape for Remail Cloud and for people who self-host.
 
 ```
-  users  →  Redakt + Postgres     (easy host)
+  users  →  Remail + Postgres     (easy host)
                 │
                 └── Stalwart      (VPS with port 25 + PTR)
 ```
 
 Internet mail only works where SMTP **25** and a matching **PTR** exist. Vercel, Railway, Fly, and Render do not give you that. An HTTP tunnel does not either.
 
-### Hosted Redakt (what we run)
+### Hosted Remail (what we run)
 
 | Piece | Where | Why |
 | --- | --- | --- |
-| Redakt | [Railway](https://railway.com) | Git deploys, previews, private DNS to Postgres. Not the MX. |
+| Remail | [Railway](https://railway.com) | Git deploys, previews, private DNS to Postgres. Not the MX. |
 | Postgres | Railway plugin (or Neon) | Managed backups. Same project as the app. |
 | Stalwart | A **mail VPS** we own | Optional self-hosted mail engine. Pin `stalwartlabs/stalwart:v0.16`. |
 
-Customer domains MX to **our** host, e.g. `mail.redakt.app` → that VPS. One IPv4, warm it slowly (SPF / DKIM / DMARC first, low volume). Do not put Stalwart on Railway or Vercel.
+Customer domains MX to **our** host, e.g. `mail.example.com` → that VPS. One IPv4, warm it slowly (SPF / DKIM / DMARC first, low volume). Do not put Stalwart on Railway or Vercel.
 
 **Mail VPS:** [OVHcloud VPS](https://www.ovhcloud.com/) or [Hetzner dedicated](https://www.hetzner.com/dedicated-rootserver). PTR is configured in the provider panel. Current OVHcloud guidance says outbound port 25 is blocked by default, so request the unblock and verify both inbound and outbound SMTP before publishing MX. [Hetzner Cloud](https://www.hetzner.com/cloud) also restricts port 25 on new accounts. Skip AWS, GCP, Azure, and DigitalOcean for the MX.
 
@@ -99,7 +99,7 @@ Deploy this repo / compose. Ignore Openship’s bundled transactional mail. Run 
 
 ## Railway (app only)
 
-[Railway](https://railway.com) is right for **our** Redakt + Postgres. It can also run Stalwart for JMAP, but its [TCP proxy](https://docs.railway.com/networking/tcp-proxy) is a random high port — not a usable MX.
+[Railway](https://railway.com) is right for **our** Remail + Postgres. It can also run Stalwart for JMAP, but its [TCP proxy](https://docs.railway.com/networking/tcp-proxy) is a random high port — not a usable MX.
 
 ```bash
 railway up

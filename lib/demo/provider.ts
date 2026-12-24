@@ -43,10 +43,10 @@ type DemoMailState = {
 };
 
 const globalForDemoMail = globalThis as typeof globalThis & {
-  __redaktDemoMail?: DemoMailState;
+  __remailDemoMail?: DemoMailState;
 };
 
-const demoMailState: DemoMailState = (globalForDemoMail.__redaktDemoMail ??= {
+const demoMailState: DemoMailState = (globalForDemoMail.__remailDemoMail ??= {
   incoming: demoThreads.map((thread) => ({
     ...thread,
     messages: [...thread.messages],

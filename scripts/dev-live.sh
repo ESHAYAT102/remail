@@ -37,7 +37,7 @@ docker compose up -d postgres stalwart
 
 step "Waiting for Postgres"
 for i in $(seq 1 60); do
-  if docker compose exec -T postgres pg_isready -U redakt >/dev/null 2>&1; then
+  if docker compose exec -T postgres pg_isready -U remail >/dev/null 2>&1; then
     ok "Postgres is ready"
     break
   fi
@@ -73,7 +73,7 @@ printf '  %shttp://localhost:8080/admin%s\n' "$bold" "$reset"
 printf '  %s / %s\n' "$admin_user" "$admin_secret"
 printf '\n'
 printf '  Put the generated admin email and password in .env,\n'
-printf '  then use Redakt at %shttp://localhost:3000%s\n' "$bold" "$reset"
+printf '  then use Remail at %shttp://localhost:3000%s\n' "$bold" "$reset"
 printf '  Ignore any later “Sign in to localhost” prompt.\n'
 printf '\n'
 printf '  %sGuide:%s deploy/stalwart/README.md\n' "$dim" "$reset"

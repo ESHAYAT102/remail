@@ -13,7 +13,7 @@ import {
   RichTextToolbar,
 } from "@/components/mail/rich-text-editor";
 import { SenderField } from "@/components/mail/sender-alias-input";
-import { addRedaktFooter } from "@/lib/mail/composer-footer";
+import { addRemailFooter } from "@/lib/mail/composer-footer";
 import { isOwnAddress } from "@/lib/mail/identity";
 import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
 import { useFileDrop } from "./use-file-drop";
@@ -346,7 +346,7 @@ export function draftFromMessage(
   mode: "reply" | "replyAll" | "forward",
   message: Message,
   identity: { ownEmails: readonly string[]; defaultFrom: string },
-  includeRedaktFooter = true,
+  includeRemailFooter = true,
 ): ComposeInput {
   const subject = message.subject;
   const { ownEmails, defaultFrom } = identity;
@@ -356,7 +356,7 @@ export function draftFromMessage(
     const from = message.from.name
       ? `${message.from.name} <${message.from.email}>`
       : message.from.email;
-    const footer = addRedaktFooter("", includeRedaktFooter);
+    const footer = addRemailFooter("", includeRemailFooter);
     const forwarded = `---------- Forwarded message ----------\nFrom: ${from}\nDate: ${message.date}\nSubject: ${subject}\n\n${message.text ?? ""}`;
     return {
       from: defaultFrom,
@@ -394,7 +394,7 @@ export function draftFromMessage(
     cc: "",
     bcc: "",
     subject: subject.startsWith("Re:") ? subject : `Re: ${subject}`,
-    text: addRedaktFooter("", includeRedaktFooter),
+    text: addRemailFooter("", includeRemailFooter),
     inReplyTo: message.id,
     threadId: message.threadId,
   };

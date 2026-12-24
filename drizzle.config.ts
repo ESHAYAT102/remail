@@ -5,6 +5,6 @@ export default defineConfig({
   out: "./lib/db/migrations",
   dialect: "postgresql",
   dbCredentials: {
-    url: process.env.DATABASE_URL ?? "postgres://redakt:redakt@localhost:5432/redakt",
+    url: process.env.DATABASE_URL ?? "postgres://remail:remail@localhost:5432/remail",
   },
 });

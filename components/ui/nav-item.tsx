@@ -30,10 +30,10 @@ const styles = stylex.create({
     },
     "@media (hover: hover) and (prefers-reduced-motion: no-preference)": {
       ":hover": {
-        "--redakt-folder-front-scale":
-          "var(--redakt-folder-drop-front-scale, 0.88)",
-        "--redakt-folder-badge-shift":
-          "var(--redakt-folder-drop-badge-shift, 1px)",
+        "--remail-folder-front-scale":
+          "var(--remail-folder-drop-front-scale, 0.88)",
+        "--remail-folder-badge-shift":
+          "var(--remail-folder-drop-badge-shift, 1px)",
       },
     },
     "@media (hover: hover)": {
@@ -55,8 +55,8 @@ const styles = stylex.create({
     cursor: "copy",
   },
   dropActive: {
-    "--redakt-folder-drop-front-scale": 0.76,
-    "--redakt-folder-drop-badge-shift": "2px",
+    "--remail-folder-drop-front-scale": 0.76,
+    "--remail-folder-drop-badge-shift": "2px",
     backgroundColor: colors.surfaceActive,
     backgroundImage: colors.raised,
     boxShadow: elevation.lift,

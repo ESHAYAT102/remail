@@ -113,7 +113,7 @@ export function ThreadView({
   onMode,
   onSend,
   loadRemoteImages,
-  includeRedaktFooter,
+  includeRemailFooter,
   theme,
 }: {
   accountId: string;
@@ -133,7 +133,7 @@ export function ThreadView({
   onMode: (mode: ReplyMode | null) => void;
   onSend: (input: ComposeInput, files?: File[]) => Promise<string | null>;
   loadRemoteImages: boolean;
-  includeRedaktFooter: boolean;
+  includeRemailFooter: boolean;
   theme: ThemePreference;
 }) {
   const last = detail.messages[detail.messages.length - 1];
@@ -361,7 +361,7 @@ export function ThreadView({
                       mode,
                       last,
                       { ownEmails, defaultFrom: senderEmail },
-                      includeRedaktFooter,
+                      includeRemailFooter,
                     )
               }
               sending={sending}

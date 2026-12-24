@@ -7,7 +7,7 @@ import {
 import { parseUserPreferencesPatch } from "@/lib/preferences";
 import { getSessionUser } from "@/lib/session";
 
-const THEME_COOKIE = "redakt_theme";
+const THEME_COOKIE = "remail_theme";
 
 export async function GET() {
   const user = await getSessionUser();

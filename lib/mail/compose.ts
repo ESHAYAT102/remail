@@ -126,8 +126,8 @@ function styledComposerHtml(value?: string) {
   if (!authoredHtml) return undefined;
   return sanitizeEmailHtml(authoredHtml)
     .html.replace(
-      '<div class="redakt-composer">',
-      '<div class="redakt-composer" style="white-space:pre-wrap">',
+      '<div class="remail-composer">',
+      '<div class="remail-composer" style="white-space:pre-wrap">',
     )
     .replace(/<p>/g, '<p style="margin:0">') || undefined;
 }

@@ -1,6 +1,6 @@
 # Stalwart
 
-Stalwart is the mail engine. Redakt talks to it over JMAP to create domains, read DNS records, create mailboxes, and send or receive mail.
+Stalwart is the mail engine. Remail talks to it over JMAP to create domains, read DNS records, create mailboxes, and send or receive mail.
 
 This directory is reserved for a production config. Locally, `pnpm dev:live` (or `docker compose`) starts the official `stalwartlabs/stalwart` image.
 
@@ -21,8 +21,8 @@ Keep the defaults except where local TLS or public DNS would fail:
 
 | Step | Field | Local value |
 | --- | --- | --- |
-| 1 | Server hostname | `mail.redakt.local` |
-| 1 | Default email domain | `redakt.local` (Redakt adds real domains later) |
+| 1 | Server hostname | `mail.remail.local` |
+| 1 | Default email domain | `remail.local` (Remail adds real domains later) |
 | 1 | Automatically obtain TLS certificate | Off |
 | 1 | Generate email signing keys | On |
 | 2 | Storage | Leave RocksDB defaults |
@@ -35,28 +35,28 @@ After the last screen, Stalwart writes its config, prints a permanent administra
 Put that email and password in `.env`:
 
 ```
-STALWART_ADMIN_USER=admin@redakt.local
+STALWART_ADMIN_USER=admin@remail.local
 STALWART_ADMIN_SECRET=<password from the wizard>
 ```
 
-Then close the Stalwart tab. You do not need the Stalwart Dashboard. Open [http://localhost:3000](http://localhost:3000) and use Redakt.
+Then close the Stalwart tab. You do not need the Stalwart Dashboard. Open [http://localhost:3000](http://localhost:3000) and use Remail.
 
-The browser dialog that says “Sign in to localhost” is HTTP basic auth on the Stalwart WebUI. It will reject the generated account and prompt again. Cancel it. Redakt talks to Stalwart over JMAP, not that screen.
+The browser dialog that says “Sign in to localhost” is HTTP basic auth on the Stalwart WebUI. It will reject the generated account and prompt again. Cancel it. Remail talks to Stalwart over JMAP, not that screen.
 
-## How Redakt uses it
+## How Remail uses it
 
 | Env | Role |
 | --- | --- |
 | `STALWART_URL` | JMAP base, default `http://localhost:8080` |
 | `STALWART_ADMIN_USER` | Recovery admin used to create domains and mailboxes |
 | `STALWART_ADMIN_SECRET` | Recovery admin password |
-| `MAIL_HOSTNAME` | MX host shown in the Redakt DNS wizard. Local default is a placeholder (`mail.example.com`). Production must be the public hostname that accepts SMTP, for example `mail.example.org`. An HTTP tunnel is not an MX. |
+| `MAIL_HOSTNAME` | MX host shown in the Remail DNS wizard. Local default is a placeholder (`mail.example.com`). Production must be the public hostname that accepts SMTP, for example `mail.example.org`. An HTTP tunnel is not an MX. |
 
-Onboarding in Redakt creates the domain and the mailbox in Stalwart. You should not create those by hand unless you are debugging the engine.
+Onboarding in Remail creates the domain and the mailbox in Stalwart. You should not create those by hand unless you are debugging the engine.
 
 ## After first boot
 
-- Redakt: [http://localhost:3000](http://localhost:3000)
+- Remail: [http://localhost:3000](http://localhost:3000)
 - JMAP: `http://localhost:8080/.well-known/jmap` (follows to `/jmap/session`)
 - SMTP `25` / `465`, IMAP `993`
 
@@ -66,7 +66,7 @@ To start over, wipe the volume and run `pnpm dev:live` again:
 
 ```bash
 docker compose down
-docker volume rm redakt_stalwart-data
+docker volume rm remail_stalwart-data
 ```
 
 ## Production
@@ -132,22 +132,22 @@ inspect the current image and health without changing the server. Select
 image only when an upgrade has been reviewed.
 
 The restricted CI SSH key can invoke only the root-owned
-`/usr/local/sbin/redakt-stalwart-deploy` helper. An update pulls the target and
+`/usr/local/sbin/remail-stalwart-deploy` helper. An update pulls the target and
 backup images before downtime, stops Stalwart once, archives both named volumes,
 recreates the service, and waits for Docker health. Backups and update metadata
-are retained under `/opt/redakt/stalwart/backups/<UTC timestamp>`.
+are retained under `/opt/remail/stalwart/backups/<UTC timestamp>`.
 
 The helper's `stalwart-check` command also fails when Stalwart logged a bogus
 DNSSEC result in the previous 15 minutes. Run the workflow's `check` operation
 after resolver, networking, or image changes so this delivery failure is visible
 even when the container itself remains healthy.
 
-Install `redakt-stalwart-deploy` as `root:root` with mode `0755` and install
-`redakt-stalwart-deploy.sudoers` under `/etc/sudoers.d/` with mode `0440`. The
+Install `remail-stalwart-deploy` as `root:root` with mode `0755` and install
+`remail-stalwart-deploy.sudoers` under `/etc/sudoers.d/` with mode `0440`. The
 dedicated public key must use this `authorized_keys` prefix:
 
 ```text
-restrict,command="sudo -n /usr/local/sbin/redakt-stalwart-deploy"
+restrict,command="sudo -n /usr/local/sbin/remail-stalwart-deploy"
 ```
 
 If the new container fails its health check, the helper starts the exact prior

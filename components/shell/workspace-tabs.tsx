@@ -21,7 +21,7 @@ import {
 import { colors, space } from "@/theme/tokens.stylex";
 
 const CONNECTOR = WORKSPACE_TAB_CONNECTOR;
-const TAB_DRAG_TYPE = "text/x-redakt-workspace-tab";
+const TAB_DRAG_TYPE = "text/x-remail-workspace-tab";
 
 const BULK_CLOSE_ACTIONS = [
   { action: "others", label: "Close other tabs", icon: Icons.closeOthers },

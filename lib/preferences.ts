@@ -21,7 +21,7 @@ export type UserPreferences = {
   theme: ThemePreference;
   density: DensityPreference;
   loadRemoteImages: boolean;
-  includeRedaktFooter: boolean;
+  includeRemailFooter: boolean;
   singleKeyShortcuts: boolean;
   messagePreview: MessagePreviewPreference;
   defaultSenderAlias: string;
@@ -33,7 +33,7 @@ export const defaultUserPreferences: UserPreferences = {
   theme: "system",
   density: "comfortable",
   loadRemoteImages: true,
-  includeRedaktFooter: true,
+  includeRemailFooter: true,
   singleKeyShortcuts: true,
   messagePreview: "one",
   defaultSenderAlias: "",
@@ -59,10 +59,10 @@ export function normalizeUserPreferences(
       typeof value?.loadRemoteImages === "boolean"
         ? value.loadRemoteImages
         : defaultUserPreferences.loadRemoteImages,
-    includeRedaktFooter:
-      typeof value?.includeRedaktFooter === "boolean"
-        ? value.includeRedaktFooter
-        : defaultUserPreferences.includeRedaktFooter,
+    includeRemailFooter:
+      typeof value?.includeRemailFooter === "boolean"
+        ? value.includeRemailFooter
+        : defaultUserPreferences.includeRemailFooter,
     singleKeyShortcuts:
       typeof value?.singleKeyShortcuts === "boolean"
         ? value.singleKeyShortcuts
@@ -93,7 +93,7 @@ export function parseUserPreferencesPatch(value: unknown): Partial<UserPreferenc
     "theme",
     "density",
     "loadRemoteImages",
-    "includeRedaktFooter",
+    "includeRemailFooter",
     "singleKeyShortcuts",
     "messagePreview",
     "defaultSenderAlias",
@@ -121,11 +121,11 @@ export function parseUserPreferencesPatch(value: unknown): Partial<UserPreferenc
     }
     patch.loadRemoteImages = input.loadRemoteImages;
   }
-  if ("includeRedaktFooter" in input) {
-    if (typeof input.includeRedaktFooter !== "boolean") {
+  if ("includeRemailFooter" in input) {
+    if (typeof input.includeRemailFooter !== "boolean") {
       throw new Error("Choose whether to add the Remail footer.");
     }
-    patch.includeRedaktFooter = input.includeRedaktFooter;
+    patch.includeRemailFooter = input.includeRemailFooter;
   }
   if ("singleKeyShortcuts" in input) {
     if (typeof input.singleKeyShortcuts !== "boolean") {

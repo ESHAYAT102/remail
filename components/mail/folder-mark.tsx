@@ -52,7 +52,7 @@ const styles = stylex.create({
     width: "100%",
     height: "80%",
     overflow: "visible",
-    transform: "scaleY(var(--redakt-folder-front-scale, 1))",
+    transform: "scaleY(var(--remail-folder-front-scale, 1))",
     transformOrigin: "center bottom",
     "@media (prefers-reduced-motion: no-preference)": {
       transitionProperty: "transform",
@@ -83,7 +83,7 @@ const styles = stylex.create({
     alignItems: "center",
     justifyContent: "center",
     color: folderPalette.badgeInk,
-    transform: "translateY(var(--redakt-folder-badge-shift, 0px))",
+    transform: "translateY(var(--remail-folder-badge-shift, 0px))",
     "@media (prefers-reduced-motion: no-preference)": {
       transitionProperty: "transform",
       transitionDuration: "150ms",

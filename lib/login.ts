@@ -5,7 +5,7 @@ export type LoginFields = {
 
 const emptyLogin: LoginFields = { email: "", password: "" };
 const demoLogin: LoginFields = {
-  email: "ada@redakt.local",
+  email: "ada@remail.local",
   password: "demo",
 };
 

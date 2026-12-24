@@ -36,7 +36,7 @@ const pool = new pg.Pool({ connectionString: databaseUrl });
 const client = await pool.connect();
 
 try {
-  await client.query("select pg_advisory_lock(hashtext('redakt-migrations'))");
+  await client.query("select pg_advisory_lock(hashtext('remail-migrations'))");
   await client.query('create schema if not exists "drizzle"');
   await client.query(`
     create table if not exists "drizzle"."__drizzle_migrations" (
@@ -94,7 +94,7 @@ try {
   throw error;
 } finally {
   await client
-    .query("select pg_advisory_unlock(hashtext('redakt-migrations'))")
+    .query("select pg_advisory_unlock(hashtext('remail-migrations'))")
     .catch(() => {});
   client.release();
   await pool.end();

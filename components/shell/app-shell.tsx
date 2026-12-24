@@ -257,7 +257,7 @@ type MailShellContextValue = {
 };
 
 const MailShellContext = createContext<MailShellContextValue | null>(null);
-const WORKSPACE_TABS_CHANGE_EVENT = "redakt:workspace-tabs-change";
+const WORKSPACE_TABS_CHANGE_EVENT = "remail:workspace-tabs-change";
 const EMPTY_WORKSPACE_TABS = "[]";
 const EMPTY_THREADS: Thread[] = [];
 const workspaceTabsFallback = new Map<string, string>();
@@ -457,7 +457,7 @@ export function AppShell({
   const route = useMemo(() => mailRouteFromPathname(pathname), [pathname]);
   const routeFolder =
     route?.kind === "folder" || route?.kind === "thread" ? route.folder : null;
-  const tabStorageKey = `redakt:workspace-tabs:v2:${encodeURIComponent(user.id)}:${encodeURIComponent(account.id)}`;
+  const tabStorageKey = `remail:workspace-tabs:v2:${encodeURIComponent(user.id)}:${encodeURIComponent(account.id)}`;
   const [tabs, setTabs] = useWorkspaceTabs(tabStorageKey);
   const [activeUser, setActiveUser] = useState(user);
   const subscribePreferences = useCallback(
@@ -925,7 +925,7 @@ export function AppShell({
         !isTyping(event)
       ) {
         event.preventDefault();
-        window.dispatchEvent(new Event("redakt:create-folder"));
+        window.dispatchEvent(new Event("remail:create-folder"));
         return;
       }
       if (
@@ -1117,7 +1117,7 @@ export function AppShell({
           </div>
         </main>
         <StandaloneComposer
-          key={`${composerSession}:${composerDraft?.draftId ?? recalled?.id ?? "new"}:${preferences.includeRedaktFooter}`}
+          key={`${composerSession}:${composerDraft?.draftId ?? recalled?.id ?? "new"}:${preferences.includeRemailFooter}`}
           accountId={account.id}
           senderEmail={defaultSenderEmail(
             account.email,
@@ -1131,7 +1131,7 @@ export function AppShell({
           initial={
             composerDraft ??
             recalled?.input ??
-            emptyComposeInput(preferences.includeRedaktFooter)
+            emptyComposeInput(preferences.includeRemailFooter)
           }
           recalled={recalled?.input ?? null}
           onOpenChange={(next) => {
@@ -2228,7 +2228,7 @@ export function ThreadRoute({
             return error;
           }}
           loadRemoteImages={preferences.loadRemoteImages}
-          includeRedaktFooter={preferences.includeRedaktFooter}
+          includeRemailFooter={preferences.includeRemailFooter}
           theme={preferences.theme}
         />
       </div>

@@ -2,22 +2,22 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: redakt
-      POSTGRES_PASSWORD: redakt
-      POSTGRES_DB: redakt
+      POSTGRES_USER: remail
+      POSTGRES_PASSWORD: remail
+      POSTGRES_DB: remail
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U redakt"]
+      test: ["CMD-SHELL", "pg_isready -U remail"]
       interval: 5s
       timeout: 5s
       retries: 10
 
   stalwart:
     image: stalwartlabs/stalwart:latest
-    hostname: mail.redakt.local
+    hostname: mail.remail.local
     environment:
       STALWART_PUBLIC_URL: http://localhost:8080
       STALWART_RECOVERY_ADMIN: ${STALWART_ADMIN_USER:-admin}:${STALWART_ADMIN_SECRET:-changeme}
@@ -35,7 +35,7 @@ services:
       - "3000:3000"
     environment:
       DEMO_MODE: "false"
-      DATABASE_URL: postgres://redakt:redakt@postgres:5432/redakt
+      DATABASE_URL: postgres://remail:remail@postgres:5432/remail
       BETTER_AUTH_SECRET: replace-me-in-production-with-a-long-secret
       BETTER_AUTH_URL: http://localhost:3000
       STALWART_URL: http://stalwart:8080
