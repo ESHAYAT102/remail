@@ -1,3 +1,4 @@
+import { parseSearchQuery } from "./search-query.ts";
 import type { Thread, ThreadDetail, ThreadListPage, ThreadListQuery } from "./types";
 
 export const PAGE_SIZE = 20;
@@ -31,15 +32,24 @@ export function pageThreads(
 }
 
 function filterThreads(threads: Thread[], query: ThreadListQuery) {
-  const needle = query.q?.trim().toLowerCase();
+  const search = parseSearchQuery(query.q);
   return threads.filter((thread) => {
-    if (query.unread && !thread.unread) return false;
-    if (query.hasAttachment && !thread.hasAttachment) return false;
-    if (!needle) return true;
-    return [thread.subject, thread.snippet, thread.from.name, thread.from.email]
-      .join(" ")
-      .toLowerCase()
-      .includes(needle);
+    if ((query.unread || search.unread) && !thread.unread) return false;
+    if ((query.hasAttachment || search.hasAttachment) && !thread.hasAttachment) {
+      return false;
+    }
+    // ISO timestamps sort as text, and `in:anywhere` depends on the given threads.
+    if (search.after && thread.date < search.after) return false;
+    if (search.before && thread.date >= search.before) return false;
+    const sender = `${thread.from.name} ${thread.from.email}`.toLowerCase();
+    const subject = thread.subject.toLowerCase();
+    const all = `${subject} ${thread.snippet.toLowerCase()} ${sender}`;
+    // List items carry no recipients, so demo mode matches `to:` against all text.
+    return (
+      search.from.every((term) => sender.includes(term)) &&
+      search.subject.every((term) => subject.includes(term)) &&
+      [...search.to, ...search.terms].every((term) => all.includes(term))
+    );
   });
 }
 

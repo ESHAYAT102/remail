@@ -31,6 +31,7 @@ export async function PATCH(
 
   const body = (await request.json().catch(() => null)) as {
     unread?: unknown;
+    readThrough?: unknown;
     action?: unknown;
     fromFolder?: unknown;
     starred?: unknown;
@@ -46,7 +47,13 @@ export async function PATCH(
   );
   let updated = false;
   if (typeof body?.unread === "boolean") {
-    updated = await provider.setThreadUnread(id, body.unread);
+    const readThrough = typeof body.readThrough === "string"
+      ? new Date(body.readThrough)
+      : undefined;
+    if (body.readThrough !== undefined && (!readThrough || !Number.isFinite(+readThrough))) {
+      return NextResponse.json({ error: "Invalid read time" }, { status: 400 });
+    }
+    updated = await provider.setThreadUnread(id, body.unread, readThrough);
   } else if (
     body?.action === "archive" &&
     typeof body.fromFolder === "string" &&

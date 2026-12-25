@@ -14,7 +14,11 @@ import {
   type ThreadBulkAction,
   type ThreadSelectionTargets,
 } from "@/lib/mail/thread-selection";
-import { collectionViewId } from "@/lib/mail/routes";
+import {
+  canMoveThread,
+  canMoveToInbox,
+  collectionViewId,
+} from "@/lib/mail/routes";
 import { enabledKeybindMatchesEvent } from "@/lib/mail/keybinds";
 import { colors, fonts, radius, space } from "@/theme/tokens.stylex";
 import type {
@@ -272,7 +276,6 @@ export function ListToolbar({
   collection,
   selectionTargets,
   selectedThreadIds,
-  bulkActing,
   bulkActionStatus,
   onBulkAction,
   onSelectionChange,
@@ -287,7 +290,6 @@ export function ListToolbar({
   collection?: MailCollection;
   selectionTargets: ThreadSelectionTargets;
   selectedThreadIds: ReadonlySet<string>;
-  bulkActing: boolean;
   bulkActionStatus: string;
   onBulkAction: (action: ThreadBulkAction) => void;
   onSelectionChange: (selectedIds: Set<string>) => void;
@@ -315,12 +317,20 @@ export function ListToolbar({
     selectedThreads.every((thread) => thread.favorite);
   const canMarkUnread = account.capabilities.includes("markUnread");
   const canStar = account.capabilities.includes("star");
+  // Sent and searches of every folder list conversations from other folders.
+  const canMoveSelectedTo = (destination: "archived" | "spam" | "trash") =>
+    selectedThreads.some(
+      (thread) => canMoveThread(thread.folder) && thread.folder !== destination,
+    );
   const canArchive =
-    account.capabilities.includes("archive") && folder !== "archived";
-  const canSpam = account.capabilities.includes("spam") && folder !== "spam";
+    account.capabilities.includes("archive") && canMoveSelectedTo("archived");
+  const canSpam =
+    account.capabilities.includes("spam") && canMoveSelectedTo("spam");
   const canTrash =
-    account.capabilities.includes("trash") && folder !== "trash";
-  const canMoveInbox = folder === "spam" || folder === "trash";
+    account.capabilities.includes("trash") && canMoveSelectedTo("trash");
+  const canMoveInbox = selectedThreads.some((thread) =>
+    canMoveToInbox(thread.folder),
+  );
   const showMoreActions = canStar || canMoveInbox || canSpam || canTrash;
   const searchVisible = selectedCount === 0 && showSearch;
 
@@ -461,7 +471,6 @@ export function ListToolbar({
           {canMarkUnread ? (
             <IconButton
               type="button"
-              disabled={bulkActing}
               aria-label={anyUnread ? "Mark selected as read" : "Mark selected as unread"}
               onClick={() =>
                 onBulkAction({ type: "unread", unread: !anyUnread })
@@ -477,7 +486,6 @@ export function ListToolbar({
           {canArchive ? (
             <IconButton
               type="button"
-              disabled={bulkActing}
               aria-label="Archive selected"
               onClick={() => onBulkAction({ type: "archive" })}
             >
@@ -489,7 +497,6 @@ export function ListToolbar({
               folder={folder}
               collections={collections}
               selectedThreads={selectedThreads}
-              disabled={bulkActing}
               onBulkAction={onBulkAction}
             />
           ) : null}
@@ -499,7 +506,6 @@ export function ListToolbar({
                 render={
                   <IconButton
                     type="button"
-                    disabled={bulkActing}
                     aria-label="More actions for selected conversations"
                   />
                 }
@@ -706,13 +712,11 @@ function BulkCollectionMenu({
   folder,
   collections,
   selectedThreads,
-  disabled,
   onBulkAction,
 }: {
   folder: MailViewId;
   collections: MailCollection[];
   selectedThreads: ThreadSelectionTargets["items"];
-  disabled: boolean;
   onBulkAction: (action: ThreadBulkAction) => void;
 }) {
   const labelsOnly = collections.every((item) => item.kind === "label");
@@ -723,7 +727,6 @@ function BulkCollectionMenu({
         render={
           <IconButton
             type="button"
-            disabled={disabled}
             aria-label={labelsOnly ? "Manage labels" : "Move to folder"}
           />
         }

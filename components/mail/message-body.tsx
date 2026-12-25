@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Button } from "@/components/ui/button";
 import { colors, fonts, space } from "@/theme/tokens.stylex";
+import { isShownInBody, sameInlineImages } from "@/lib/mail/inline-images";
+import { plainTextLinks } from "@/lib/mail/reading-links";
 import {
   rewriteCidImages,
   sanitizeEmailHtml,
@@ -24,8 +26,14 @@ const styles = stylex.create({
     lineHeight: fonts.readingLine,
     color: colors.text,
     whiteSpace: "pre-wrap",
-    overflowWrap: "break-word",
+    overflowWrap: "anywhere",
     maxWidth: "68ch",
+  },
+  link: {
+    color: colors.accentText,
+    textDecorationLine: "underline",
+    textDecorationThickness: "from-font",
+    textUnderlinePosition: "from-font",
   },
   blocked: {
     display: "flex",
@@ -39,10 +47,37 @@ const styles = stylex.create({
   },
 });
 
+function PlainText({ text }: { text: string }) {
+  const content = useMemo(() => {
+    const parts: React.ReactNode[] = [];
+    let start = 0;
+    for (const { index, label, href } of plainTextLinks(text)) {
+      parts.push(text.slice(start, index));
+      parts.push(
+        <a
+          key={index}
+          href={href}
+          dir="ltr"
+          target={href.startsWith("mailto:") ? undefined : "_blank"}
+          rel="noopener noreferrer"
+          {...stylex.props(styles.link)}
+        >
+          {label}
+        </a>,
+      );
+      start = index + label.length;
+    }
+    parts.push(text.slice(start));
+    return parts;
+  }, [text]);
+  return <div dir="auto" {...stylex.props(styles.text)}>{content}</div>;
+}
+
 export function MessageBody({
   html,
   text,
   attachments,
+  accountId,
   label,
   labelledBy,
   loadRemoteImages = true,
@@ -51,6 +86,8 @@ export function MessageBody({
   html?: string;
   text?: string;
   attachments: Attachment[];
+  /** Lets inline images that were not sent with the message be downloaded. */
+  accountId?: string;
   /** Names the frame so it is not just "Email body" repeated down the thread. */
   label?: string;
   /** Id of the sender heading, so the frame carries its speaker's name. */
@@ -62,13 +99,39 @@ export function MessageBody({
   const [height, setHeight] = useState(0);
   const [loadOnce, setLoadOnce] = useState(false);
   const [cidMap, setCidMap] = useState<Record<string, string>>({});
+  const sources = useMemo(
+    () => attachments.filter((file) => isShownInBody(file, html)),
+    [attachments, html],
+  );
+  // Preserve pending requests and blob URLs across equivalent server snapshots.
+  const [images, setImages] = useState(sources);
+  if (!sameInlineImages(images, sources)) setImages(sources);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const map: Record<string, string> = {};
     const urls: string[] = [];
-    for (const attachment of attachments) {
-      if (!attachment.contentId || !attachment.content) continue;
+    for (const attachment of images) {
+      if (!attachment.contentId) continue;
+      if (!attachment.content) {
+        const { contentId, id, filename, mimeType } = attachment;
+        if (!accountId || !mimeType.startsWith("image/")) continue;
+        const params = new URLSearchParams({ account: accountId, filename });
+        void fetch(`/api/mail/attachments/${encodeURIComponent(id)}?${params}`, {
+          signal: controller.signal,
+        })
+          .then((response) => (response.ok ? response.blob() : null))
+          .then((blob) => {
+            if (!active || !blob) return;
+            const url = URL.createObjectURL(blob);
+            urls.push(url);
+            map[contentId] = url;
+            setCidMap({ ...map });
+          })
+          .catch(() => null);
+        continue;
+      }
       const blob = new Blob([attachment.content as BlobPart], {
         type: attachment.mimeType,
       });
@@ -77,13 +140,14 @@ export function MessageBody({
       map[attachment.contentId] = url;
     }
     queueMicrotask(() => {
-      if (active) setCidMap(map);
+      if (active) setCidMap({ ...map });
     });
     return () => {
       active = false;
+      controller.abort();
       for (const url of urls) URL.revokeObjectURL(url);
     };
-  }, [attachments]);
+  }, [accountId, images]);
 
   const rendered = useMemo(() => {
     if (!html) return { srcDoc: "", blockedRemoteImages: false };
@@ -138,7 +202,7 @@ export function MessageBody({
   }, [rendered.srcDoc]);
 
   if (!html && text) {
-    return <div {...stylex.props(styles.text)}>{text}</div>;
+    return <PlainText text={text} />;
   }
 
   if (!html) return null;

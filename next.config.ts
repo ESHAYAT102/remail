@@ -6,12 +6,22 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   devIndicators: false,
   partialPrefetching: true,
-  experimental: {
-    staleTimes: {
-      dynamic: 30,
-    },
-  },
   serverExternalPackages: ["pg"],
+  async headers() {
+    // Partially prerendered pages default to a storable Cache-Control, even
+    // though the streamed part holds the mailbox. Browsers then restore an old
+    // inbox from disk when a tab is reopened.
+    const headers = [
+      {
+        key: "Cache-Control",
+        value: "private, no-cache, no-store, max-age=0, must-revalidate",
+      },
+    ];
+    return [
+      { source: "/mail/:path*", headers },
+      { source: "/api/mail/:path*", headers },
+    ];
+  },
 };
 
 export default nextConfig;

@@ -5,6 +5,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Button } from "@/components/ui/button";
 import { Icons } from "@/components/ui/icons";
 import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
+import { parseAddressList } from "@/lib/mail/addresses";
 import { UNDO_WINDOW_MS, type PendingSend } from "@/lib/mail/use-pending-send";
 import type { Attachment } from "@/lib/mail/types";
 import type { ThemePreference } from "@/lib/preferences";
@@ -255,14 +256,15 @@ function pendingStatus(pending: PendingSend, seconds: number) {
   if (pending.status === "queued") return `Sending in ${seconds}s`;
   if (pending.status === "sending") return "Sending…";
   if (pending.status === "sent") return "Sent";
-  return pending.error ?? "Unable to send. Check your connection and try again.";
+  const error =
+    pending.error ?? "Unable to send. Check your connection and try again.";
+  return pending.draftSaved ? `${error} A copy is in Drafts.` : error;
 }
 
 function pendingAudience(to: string, cc?: string) {
-  const recipients = [to, cc ?? ""]
-    .flatMap((value) => value.split(/[,;]+/))
-    .map((value) => value.trim())
-    .filter(Boolean);
+  const recipients = [...parseAddressList(to), ...parseAddressList(cc)].map(
+    (address) => address.name || address.email,
+  );
   if (recipients.length === 0) return null;
   if (recipients.length <= 2) return `to ${recipients.join(" and ")}`;
   return `to ${recipients[0]} and ${recipients.length - 1} others`;

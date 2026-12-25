@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { attachmentDisposition } from "@/lib/mail/content-disposition";
 import { getMailProvider } from "@/lib/mail/get-provider";
 import { getSessionUser } from "@/lib/session";
 
@@ -14,11 +15,13 @@ export async function GET(
   const provider = await getMailProvider(user, url.searchParams.get("account"));
   const file = await provider.getAttachment(id, filename);
   if (!file) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  const safeFilename = file.filename.replace(/["\r\n]/g, "");
   return new NextResponse(Buffer.from(file.bytes), {
     headers: {
-      "Content-Type": file.mimeType,
-      "Content-Disposition": `attachment; filename="${safeFilename}"`,
+      // The sender chose this value, and an invalid header fails the download.
+      "Content-Type": /^[\w.+-]+\/[\w.+-]+(?:\s*;[\x20-\x7e]*)?$/.test(file.mimeType)
+        ? file.mimeType
+        : "application/octet-stream",
+      "Content-Disposition": attachmentDisposition(file.filename),
       "Cache-Control": "private, no-store",
     },
   });

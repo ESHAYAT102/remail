@@ -25,5 +25,10 @@ export async function GET(request: Request) {
     }
   }
   const page = await provider.listThreads(folder, threadQueryFromSearch(params));
-  return NextResponse.json(page);
+  return NextResponse.json(page, {
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Remail-User-Id": user.id,
+    },
+  });
 }

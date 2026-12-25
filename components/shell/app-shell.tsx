@@ -1,18 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { invalidateMailAccountCache } from "@/app/mail/cache-actions";
 import {
+  Activity,
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  useTransition,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as stylex from "@stylexjs/stylex";
 import { authClient } from "@/lib/auth-client";
 import { AccountSessionsProvider } from "@/components/auth/account-sessions";
@@ -26,7 +28,8 @@ import { PendingSendRow } from "@/components/mail/pending-send";
 import { removeDraft } from "@/lib/mail/draft-client";
 import { ListToolbar } from "@/components/mail/list-toolbar";
 import { ThreadToolbar } from "@/components/mail/thread-toolbar";
-import { MailFolderLoading } from "@/components/mail/loading-state";
+import { ThreadNotices } from "@/components/mail/thread-notices";
+import { MailFolderLoading, MailThreadLoading } from "@/components/mail/loading-state";
 import { FolderMark } from "@/components/mail/folder-mark";
 import { ThreadDragProvider } from "@/components/mail/thread-drag";
 import type {
@@ -45,28 +48,47 @@ import {
   emptyComposeInput,
 } from "@/lib/mail/composer-footer";
 import {
-  persistThreadArchive,
-  persistThreadMove,
-  persistThreadCollection,
-  persistThreadStarred,
-  persistThreadUnread,
+  actionDestination,
+  applyRecentChangesToThread,
   applyRecentThreadChanges,
+  beginMailboxRequest,
+  confirmMailboxRefresh,
+  hasNewerActivity,
+  isOlderSnapshot,
+  keepListAge,
+  overlapsSave,
+  pendingUnreadCounts,
+  subscribeThreadChanges,
+  threadChangesVersion,
+  threadFolder,
 } from "@/lib/mail/thread-state";
+import {
+  createThreadActions,
+  type ThreadActionRequest,
+} from "@/lib/mail/thread-actions";
+import {
+  mergeThreadPages,
+  rowsPushedOffPage,
+  threadAfterMove,
+  threadNeighbours,
+  threadPageSignature,
+} from "@/lib/mail/thread-pages";
+import { useMailboxRefresh } from "@/lib/mail/use-mailbox-refresh";
 import type { FolderCounts } from "@/lib/mail/folder-counts";
 import { defaultSenderEmail, ownAddressList } from "@/lib/mail/identity";
 import {
   enabledKeybindMatchesEvent,
+  formatKeyCombo,
   keybindMatchesEvent,
 } from "@/lib/mail/keybinds";
 import {
   collectThreadSelectionTargets,
   type ThreadBulkAction,
-  type ThreadBulkActionRequest,
   type ThreadBulkActionResult,
   type ThreadSelectionTargets,
 } from "@/lib/mail/thread-selection";
 import type { ThreadDropTarget } from "@/lib/mail/thread-drag";
-import { threadQueryToSearch } from "@/lib/mail/query-params";
+import { threadQueryFromSearch, threadQueryToSearch } from "@/lib/mail/query-params";
 import {
   folderTitle,
   collectionViewId,
@@ -75,7 +97,8 @@ import {
   mailRouteFromPathname,
   mailSettingsHref,
   mailThreadHref,
-  isMailFolder,
+  canMoveThread,
+  canMoveToInbox,
   mailFolderIds,
 } from "@/lib/mail/routes";
 import {
@@ -135,6 +158,7 @@ const styles = stylex.create({
     borderRadius: radius.xl,
     borderWidth: 0,
     boxShadow: elevation.panel,
+    position: "relative",
     overflow: "hidden",
     "@media (max-width: 640px)": {
       borderRadius: 0,
@@ -151,7 +175,8 @@ const styles = stylex.create({
     minHeight: 0,
     overflow: "auto",
     paddingInline: space[4],
-    paddingBlock: space[4],
+    paddingBlockStart: space[4],
+    paddingBlockEnd: `calc(${space[4]} + var(--thread-notices, 0px))`,
     display: "flex",
     flexDirection: "column",
     gap: 0,
@@ -160,7 +185,10 @@ const styles = stylex.create({
     flex: 1,
     minHeight: 0,
     overflow: "auto",
+    paddingBlockEnd: "var(--thread-notices, 0px)",
   },
+  /* Lets the last lines scroll clear of the notices that cover them. */
+  noticeSpace: (height: number) => ({ "--thread-notices": `${height}px` }),
   empty: {
     flex: 1,
     display: "flex",
@@ -232,16 +260,14 @@ type MailShellContextValue = {
   openThreadComposer: (threadId: string, mode: "reply" | "forward") => void;
   clearThreadComposeIntent: () => void;
   registerView: (tab: WorkspaceTab) => void;
-  updateThreadViewUnread: (threadId: string, unread: boolean) => void;
-  adjustUnreadCounts: (folder: string, delta: number) => void;
-  adjustArchiveCounts: (folder: string, unread: boolean, direction: 1 | -1) => void;
-  adjustMoveCounts: (
-    folder: string,
-    destination: "inbox" | "spam" | "trash",
-    unread: boolean,
-    direction: 1 | -1,
-  ) => void;
-  adjustStarredCounts: (starred: boolean, direction: 1 | -1) => void;
+  navigatePane: (href: string, method?: "push" | "replace") => void;
+  folderScroll: Map<string, number>;
+  /** Applies an action at once, saves it, and offers Undo or Try again. */
+  runThreadAction: (
+    request: Omit<ThreadActionRequest, "accountId" | "folderName">,
+  ) => Promise<ThreadBulkActionResult>;
+  /** Deletes a draft. Resolves to false, with an error shown, if that failed. */
+  deleteDraft: (draftId: string) => Promise<boolean>;
   recallSend: (id: string) => void;
   sendPendingNow: (id: string) => void;
   settlePendingSend: (id: string) => void;
@@ -383,7 +409,9 @@ function composeFields(input: ComposeInput) {
   if (input.html) form.set("html", input.html);
   if (input.inReplyTo) form.set("inReplyTo", input.inReplyTo);
   if (input.threadId) form.set("threadId", input.threadId);
+  if (input.forwardOf) form.set("forwardOf", input.forwardOf);
   if (input.draftId) form.set("draftId", input.draftId);
+  if (input.sendId) form.set("sendId", input.sendId);
   return form;
 }
 
@@ -426,6 +454,24 @@ async function uploadComposeAttachments(files: File[], accountId: string) {
   return uploadIds;
 }
 
+/** Rerenders whenever a recent thread change is added, saved or rolled back. */
+function useThreadChanges() {
+  return useSyncExternalStore(
+    subscribeThreadChanges,
+    threadChangesVersion,
+    () => 0,
+  );
+}
+
+/** Hidden routes stay mounted, so the first heading may not be on screen. */
+function focusRouteHeading() {
+  for (const heading of document.querySelectorAll<HTMLElement>("#main h1")) {
+    if (heading.getClientRects().length === 0) continue;
+    heading.focus({ preventScroll: true });
+    return;
+  }
+}
+
 function threadTabId(accountId: string, threadId: string) {
   return `thread:${accountId}:${threadId}`;
 }
@@ -455,7 +501,34 @@ export function AppShell({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const route = useMemo(() => mailRouteFromPathname(pathname), [pathname]);
+  const searchParams = useSearchParams();
+  const currentHref = pathname + (searchParams.size ? `?${searchParams}` : "");
+  const [destination, setDestination] = useState<string | null>(null);
+  const [navigating, startNavigation] = useTransition();
+  const [threadComposeIntent, setThreadComposeIntent] = useState<{
+    threadId: string;
+    mode: "reply" | "forward";
+  } | null>(null);
+  // Next takes over as soon as it commits the URL, even if its page is still streaming.
+  const pendingHref = navigating && destination !== currentHref ? destination : null;
+  const panePath = pendingHref?.split("?")[0] ?? pathname;
+  const route = useMemo(() => mailRouteFromPathname(panePath), [panePath]);
+  const navigatePane = useCallback((href: string, method: "push" | "replace" = "push") => {
+    const target = mailRouteFromPathname(href.split("?")[0]);
+    setThreadComposeIntent((current) =>
+      target?.kind === "thread" && current?.threadId === target.threadId ? current : null,
+    );
+    setDestination(target?.kind === "folder" || target?.kind === "thread" ? href : null);
+    startNavigation(() => router[method](href, { scroll: false }));
+  }, [router]);
+  useEffect(() => {
+    const cancelPreview = () => {
+      setThreadComposeIntent(null);
+      setDestination(null);
+    };
+    window.addEventListener("popstate", cancelPreview);
+    return () => window.removeEventListener("popstate", cancelPreview);
+  }, []);
   const routeFolder =
     route?.kind === "folder" || route?.kind === "thread" ? route.folder : null;
   const tabStorageKey = `redakt:workspace-tabs:v2:${encodeURIComponent(user.id)}:${encodeURIComponent(account.id)}`;
@@ -482,24 +555,33 @@ export function AppShell({
   const [activeTabEdge, setActiveTabEdge] = useState<WorkspaceTabEdge>(null);
   const [domain, setDomain] = useState<DomainSetup | null>(initialDomain);
   const [composeOpen, setComposeOpen] = useState(false);
-  const [threadComposeIntent, setThreadComposeIntent] = useState<{
-    threadId: string;
-    mode: "reply" | "forward";
-  } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [composerDraft, setComposerDraft] = useState<ComposeInput | null>(null);
   const [composerSession, setComposerSession] = useState(0);
   const [recalled, setRecalled] = useState<PendingSend | null>(null);
-  const [folderCountState, setFolderCountState] = useState<{
-    source: FolderCounts;
-    deltas: Partial<FolderCounts>;
-  }>(() => ({ source: folderCounts, deltas: {} }));
-  if (folderCountState.source !== folderCounts) {
-    // A server refresh now includes the optimistic changes. Drop their local
-    // deltas so those changes are not counted a second time.
-    setFolderCountState({ source: folderCounts, deltas: {} });
+  const threadChanges = useThreadChanges();
+  const refreshMailbox = useMailboxRefresh();
+  const [threadActions] = useState(() =>
+    createThreadActions({ onSettled: refreshMailbox }),
+  );
+  const threadActionState = useSyncExternalStore(
+    threadActions.subscribe,
+    threadActions.getState,
+    threadActions.getState,
+  );
+  // Counts requested while a change was being saved may or may not include it.
+  // Keep the previous ones, corrected for recent changes, until newer ones come.
+  const [unreadCounts, setUnreadCounts] = useState({ folderCounts, collections });
+  if (
+    unreadCounts.folderCounts !== folderCounts &&
+    !isOlderSnapshot(folderCounts, unreadCounts.folderCounts) &&
+    !overlapsSave(account.id, folderCounts)
+  ) {
+    confirmMailboxRefresh(account.id, folderCounts);
+    setUnreadCounts({ folderCounts, collections });
   }
   const folderPages = useRef(new Map<string, ThreadListPage>());
+  const [folderScroll] = useState(() => new Map<string, number>());
   const previousPath = useRef(pathname);
 
   const rememberFolderPage = useCallback(
@@ -515,23 +597,14 @@ export function AppShell({
   );
 
   const folder = routeFolder ?? "inbox";
+  const paneQuery = useMemo(
+    () => threadQueryFromSearch(pendingHref
+      ? new URLSearchParams(pendingHref.split("?")[1])
+      : searchParams),
+    [pendingHref, searchParams],
+  );
+  const folderHref = mailFolderHref(folder, paneQuery, account.id);
 
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === "visible") router.refresh();
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    const interval = window.setInterval(refresh, 3000);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [router]);
   const activeCollection = collections.find(
     (collection) => collection.id === collectionIdFromView(folder),
   );
@@ -540,9 +613,9 @@ export function AppShell({
       id: FOLDER_TAB_ID,
       kind: "folder",
       title: folderTitle(folder, collections),
-      href: mailFolderHref(folder, undefined, account.id),
+      href: folderHref,
     }),
-    [account.id, collections, folder],
+    [collections, folder, folderHref],
   );
 
   const fallbackRouteTab = useMemo<WorkspaceTab | null>(() => {
@@ -552,7 +625,7 @@ export function AppShell({
         kind: "thread",
         title: "Conversation",
         threadId: route.threadId,
-        href: pathname,
+        href: pendingHref ?? currentHref,
       };
     }
     if (route?.kind === "settings") {
@@ -564,7 +637,7 @@ export function AppShell({
       };
     }
     return null;
-  }, [account.id, pathname, route]);
+  }, [account.id, currentHref, pathname, pendingHref, route]);
 
   const visibleTabs = useMemo(() => {
     const routeTabs = pinSettingsWorkspaceTab(
@@ -580,94 +653,67 @@ export function AppShell({
         ? SETTINGS_TAB_ID
         : FOLDER_TAB_ID;
 
-  const visibleFolderCounts = useMemo(
-    () =>
-      Object.fromEntries(
+  const { visibleFolderCounts, visibleCollections } = useMemo(() => {
+    void threadChanges;
+    const changed = pendingUnreadCounts(account.id, unreadCounts.folderCounts);
+    const unreadOf = new Map(
+      unreadCounts.collections.map((item) => [item.id, item.unread ?? 0]),
+    );
+    return {
+      visibleFolderCounts: Object.fromEntries(
         mailFolderIds.map((id) => [
           id,
-          Math.max(0, folderCounts[id] + (folderCountState.deltas[id] ?? 0)),
+          Math.max(0, unreadCounts.folderCounts[id] + (changed[id] ?? 0)),
         ]),
       ) as FolderCounts,
-    [folderCountState.deltas, folderCounts],
-  );
+      visibleCollections: collections.map((item) => ({
+        ...item,
+        unread: Math.max(
+          0,
+          (unreadOf.get(item.id) ?? item.unread ?? 0) +
+            (changed[collectionViewId(item.id)] ?? 0),
+        ),
+      })),
+    };
+  }, [account.id, collections, threadChanges, unreadCounts]);
 
   const ownEmails = useMemo(
     () => ownAddressList(account.email, activeUser.email, domain?.mailbox),
     [account.email, activeUser.email, domain?.mailbox],
   );
 
-  const adjustUnreadCounts = useCallback((_folder: string, delta: number) => {
-    setFolderCountState((current) => ({
-      ...current,
-      deltas: {
-        ...current.deltas,
-        smart: (current.deltas.smart ?? 0) + delta,
-      },
-    }));
-  }, []);
-
-  const adjustArchiveCounts = useCallback(
-    (folder: string, unread: boolean, direction: 1 | -1) => {
-      const source = folder === "smart" ? "inbox" : isMailFolder(folder) ? folder : null;
-      if (!source || source === "archived") return;
-      // Badges show unread threads, so read threads move silently.
-      if (!unread) return;
-      setFolderCountState((current) => ({
-        ...current,
-        deltas: {
-          ...current.deltas,
-          [source]: (current.deltas[source] ?? 0) - direction,
-          archived: (current.deltas.archived ?? 0) + direction,
-          smart:
-            (current.deltas.smart ?? 0) +
-            (source === "inbox" ? -direction : 0),
-        },
-      }));
-    },
-    [],
+  const runThreadAction = useCallback(
+    (request: Omit<ThreadActionRequest, "accountId" | "folderName">) =>
+      threadActions.run({
+        ...request,
+        accountId: account.id,
+        folderName: (view) => folderTitle(view as MailViewId, collections),
+      }),
+    [account.id, collections, threadActions],
   );
 
-  const adjustMoveCounts = useCallback(
-    (
-      folder: string,
-      destination: "inbox" | "spam" | "trash",
-      unread: boolean,
-      direction: 1 | -1,
-    ) => {
-      const source = folder === "smart" ? "inbox" : isMailFolder(folder) ? folder : null;
-      if (!source || source === destination) return;
-      // Badges show unread threads, so read threads move silently.
-      if (!unread) return;
-      setFolderCountState((current) => ({
-        ...current,
-        deltas: {
-          ...current.deltas,
-          [source]: (current.deltas[source] ?? 0) - direction,
-          [destination]: (current.deltas[destination] ?? 0) + direction,
-          smart:
-            (current.deltas.smart ?? 0) +
-            (source === "inbox" ? -direction : 0) +
-            (destination === "inbox" ? direction : 0),
-        },
-      }));
+  const deleteDraft = useCallback(
+    async (draftId: string) => {
+      const remove = async (): Promise<boolean> => {
+        try {
+          await removeDraft(account.id, draftId);
+        } catch {
+          threadActions.fail({ kind: "deleteDraft", threads: [{}], retry: remove });
+          return false;
+        }
+        refreshMailbox();
+        return true;
+      };
+      return remove();
     },
-    [],
+    [account.id, refreshMailbox, threadActions],
   );
 
-  const adjustStarredCounts = useCallback(
-    (starred: boolean, direction: 1 | -1) => {
-      setFolderCountState((current) => ({
-        ...current,
-        deltas: {
-          ...current.deltas,
-          starred:
-            (current.deltas.starred ?? 0) +
-            (starred ? direction : -direction),
-        },
-      }));
-    },
-    [],
-  );
+  const undoThreadAction = useCallback(() => {
+    // The button that was pressed is about to disappear.
+    focusRouteHeading();
+    void threadActions.undo();
+  }, [threadActions]);
 
   const registerView = useCallback((tab: WorkspaceTab) => {
     if (tab.kind === "folder") return;
@@ -689,37 +735,12 @@ export function AppShell({
     });
   }, [setTabs]);
 
-  const updateThreadViewUnread = useCallback(
-    (threadId: string, unread: boolean) => {
-      setTabs((current) => {
-        let changed = false;
-        const next = current.map((tab) => {
-          if (
-            tab.kind !== "thread" ||
-            tab.threadId !== threadId ||
-            tab.unread === unread
-          ) {
-            return tab;
-          }
-          changed = true;
-          return { ...tab, unread };
-        });
-        return changed ? next : current;
-      });
-    },
-    [setTabs],
-  );
-
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;
     let focusFrame = 0;
     const routeFrame = requestAnimationFrame(() => {
-      focusFrame = requestAnimationFrame(() => {
-        document
-          .querySelector<HTMLElement>("#main h1")
-          ?.focus({ preventScroll: true });
-      });
+      focusFrame = requestAnimationFrame(focusRouteHeading);
     });
     return () => {
       cancelAnimationFrame(routeFrame);
@@ -738,14 +759,14 @@ export function AppShell({
     buildBody: (input, files) => composeBody(input, files, account.id),
     onDelivered: async (item) => {
       if (item.input.inReplyTo) {
-        router.refresh();
+        refreshMailbox();
         return;
       }
       if (pathname === mailFolderHref("sent", undefined, account.id)) {
-        router.refresh();
+        refreshMailbox();
       } else {
         router.push(mailFolderHref("sent", undefined, account.id));
-        router.refresh();
+        refreshMailbox();
       }
     },
   });
@@ -843,10 +864,11 @@ export function AppShell({
 
       setTabs((current) => current.filter((tab) => !closing.has(tab.id)));
       if (closing.has(activeId)) {
-        router.push((nextTab ?? previousTab ?? folderTab).href);
+        const target = nextTab ?? previousTab ?? folderTab;
+        navigatePane(target.href, pendingHref ? "replace" : "push");
       }
     },
-    [activeId, folderTab, router, setTabs, visibleTabs],
+    [activeId, folderTab, navigatePane, pendingHref, setTabs, visibleTabs],
   );
 
   const reorderTabs = useCallback(
@@ -960,9 +982,21 @@ export function AppShell({
           : visibleTabs[idx + 1];
         if (target) {
           event.preventDefault();
-          router.push(target.href);
+          navigatePane(target.href);
         }
         return;
+      }
+      if (
+        enabledKeybindMatchesEvent(
+          event,
+          keybinds.undo,
+          preferences.singleKeyShortcuts,
+        ) &&
+        !isTyping(event) &&
+        threadActions.canUndo()
+      ) {
+        event.preventDefault();
+        undoThreadAction();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -972,10 +1006,13 @@ export function AppShell({
     activeId,
     closeTabs,
     compose,
+    navigatePane,
     preferences.keybinds,
     preferences.singleKeyShortcuts,
     router,
+    threadActions,
     toggleTheme,
+    undoThreadAction,
     visibleTabs,
   ]);
 
@@ -1004,24 +1041,19 @@ export function AppShell({
       openThreadComposer,
       clearThreadComposeIntent,
       registerView,
-      updateThreadViewUnread,
-      adjustUnreadCounts,
-      adjustArchiveCounts,
-      adjustMoveCounts,
-      adjustStarredCounts,
+      runThreadAction,
+      deleteDraft,
       recallSend,
       sendPendingNow,
       settlePendingSend,
       sendCompose,
       rememberFolderPage,
       getFolderPage,
+      navigatePane,
+      folderScroll,
     }),
     [
       activeUser,
-      adjustUnreadCounts,
-      adjustArchiveCounts,
-      adjustMoveCounts,
-      adjustStarredCounts,
       clearRecalled,
       clearThreadComposeIntent,
       compose,
@@ -1037,12 +1069,15 @@ export function AppShell({
       recallSend,
       registerView,
       setPreferences,
-      updateThreadViewUnread,
+      runThreadAction,
+      deleteDraft,
       sendPendingNow,
       settlePendingSend,
       sendCompose,
       rememberFolderPage,
       getFolderPage,
+      navigatePane,
+      folderScroll,
       account,
       ownEmails,
     ],
@@ -1069,7 +1104,7 @@ export function AppShell({
           account={account}
           folder={folder}
           folderCounts={visibleFolderCounts}
-          collections={collections}
+          collections={visibleCollections}
           onCompose={compose}
           onSignOut={signOut}
         />
@@ -1094,12 +1129,13 @@ export function AppShell({
                 account={account}
                 folder={folder}
                 folderCounts={visibleFolderCounts}
-                collections={collections}
+                collections={visibleCollections}
                 onCompose={compose}
                 onSignOut={signOut}
               />
             }
             onClose={closeTabs}
+            onNavigate={navigatePane}
             onReorder={reorderTabs}
             onCompose={compose}
             onActiveEdgeChange={setActiveTabEdge}
@@ -1112,9 +1148,40 @@ export function AppShell({
                 activeTabEdge === "start" ||
                 activeTabEdge === "both") &&
                 styles.paneFlushStart,
+              styles.noticeSpace(
+                56 *
+                  (Number(threadActionState.notice.visible) +
+                    Number(Boolean(threadActionState.error))),
+              ),
             )}
           >
-            {children}
+            <Activity mode={pendingHref ? "hidden" : "visible"}>{children}</Activity>
+            {pendingHref && route?.kind === "thread" ? (
+              <MailThreadLoading onBack={() => navigatePane(folderHref, "replace")} />
+            ) : pendingHref && route?.kind === "folder" ? (
+              <FolderPending folder={folder} query={paneQuery} />
+            ) : null}
+            <ThreadNotices
+              state={threadActionState}
+              undoShortcut={
+                preferences.singleKeyShortcuts
+                  ? formatKeyCombo(preferences.keybinds.undo[0])
+                  : undefined
+              }
+              onUndo={undoThreadAction}
+              onRetry={() => {
+                focusRouteHeading();
+                void threadActions.retry();
+              }}
+              onDismissNotice={() => {
+                focusRouteHeading();
+                threadActions.dismissNotice();
+              }}
+              onDismissError={() => {
+                focusRouteHeading();
+                threadActions.dismissError();
+              }}
+            />
           </div>
         </main>
         <StandaloneComposer
@@ -1142,11 +1209,59 @@ export function AppShell({
             }
             setComposeOpen(next);
           }}
-          onSend={sendCompose}
+          onSend={async (input, files) => {
+            const error = await sendCompose(input, files);
+            // A saved reply is sent, and can be undone, from its conversation.
+            if (!error && input.inReplyTo && input.threadId) {
+              router.push(
+                mailThreadHref("inbox", input.threadId, undefined, account.id),
+              );
+            }
+            return error;
+          }}
         />
       </div>
     </AppShellProviders>
   );
+}
+
+export function MailFolderPending() {
+  const route = mailRouteFromPathname(usePathname());
+  const query = threadQueryFromSearch(useSearchParams());
+  if (route?.kind === "thread") return <MailThreadPending />;
+  return route?.kind === "folder" ? (
+    <FolderPending folder={route.folder} query={query} />
+  ) : <MailFolderLoading />;
+}
+
+export function MailThreadPending() {
+  const route = mailRouteFromPathname(usePathname());
+  const query = threadQueryFromSearch(useSearchParams());
+  const { account, navigatePane } = useMailShell();
+  return (
+    <MailThreadLoading
+      onBack={route?.kind === "thread" ? () =>
+        navigatePane(mailFolderHref(route.folder, query, account.id), "replace")
+      : undefined}
+    />
+  );
+}
+
+function FolderPending({ folder, query }: { folder: MailViewId; query: ThreadListQuery }) {
+  const { collections, getFolderPage } = useMailShell();
+  const search = threadQueryToSearch({ ...query, limit: undefined, offset: 0 }).toString();
+  const page = getFolderPage(folder, search);
+  // Reuse the rendered list snapshot while the server loads the authoritative page.
+  return page ? (
+    <FolderRoute
+      key={folderPageCacheKey(folder, search)}
+      folder={folder}
+      title={folderTitle(folder, collections)}
+      initialPage={page}
+      query={query}
+      preview
+    />
+  ) : <MailFolderLoading />;
 }
 
 export function FolderRoute({
@@ -1154,23 +1269,16 @@ export function FolderRoute({
   title,
   initialPage,
   query,
+  preview = false,
 }: {
   folder: MailViewId;
   title: string;
   initialPage: ThreadListPage;
   query: ThreadListQuery;
+  preview?: boolean;
 }) {
   const router = useRouter();
-  const { account, collections, rememberFolderPage } = useMailShell();
-  const queryString = threadQueryToSearch({
-    ...query,
-    limit: undefined,
-    offset: 0,
-  }).toString();
-
-  useEffect(() => {
-    rememberFolderPage(folder, queryString, initialPage);
-  }, [folder, initialPage, queryString, rememberFolderPage]);
+  const { account, collections, runThreadAction } = useMailShell();
   const collection = collections.find(
     (item) => item.id === collectionIdFromView(folder),
   );
@@ -1185,20 +1293,23 @@ export function FolderRoute({
     ids: Set<string>;
   }>(() => ({ scope: selectionScope, ids: new Set() }));
   const initialSelectionTargets = useMemo(
-    () => collectThreadSelectionTargets(initialPage.threads),
+    () => ({
+      ...collectThreadSelectionTargets(initialPage.threads),
+      items: initialPage.threads,
+    }),
     [initialPage.threads],
   );
   const [selectionTargetState, setSelectionTargetState] = useState<{
     scope: string;
-    targets: ThreadSelectionTargets;
+    targets: ThreadSelectionTargets<Thread>;
   }>(() => ({ scope: selectionScope, targets: initialSelectionTargets }));
   const [selectionResetKey, setSelectionResetKey] = useState(0);
   const bulkActionSequence = useRef(0);
   const [bulkActionState, setBulkActionState] = useState<{
     scope: string;
-    request: ThreadBulkActionRequest | null;
+    id: number;
     status: string;
-  }>(() => ({ scope: selectionScope, request: null, status: "" }));
+  }>(() => ({ scope: selectionScope, id: 0, status: "" }));
   const selectedThreadIds =
     selection.scope === selectionScope
       ? selection.ids
@@ -1207,10 +1318,6 @@ export function FolderRoute({
     selectionTargetState.scope === selectionScope
       ? selectionTargetState.targets
       : initialSelectionTargets;
-  const bulkActionRequest =
-    bulkActionState.scope === selectionScope
-      ? bulkActionState.request
-      : null;
   const bulkActionStatus =
     bulkActionState.scope === selectionScope ? bulkActionState.status : "";
   const updateSelection = useCallback(
@@ -1225,7 +1332,7 @@ export function FolderRoute({
     [selectionScope],
   );
   const updateSelectionTargets = useCallback(
-    (targets: ThreadSelectionTargets) => {
+    (targets: ThreadSelectionTargets<Thread>) => {
       setSelectionTargetState({ scope: selectionScope, targets });
       setSelection((current) => {
         if (current.scope !== selectionScope) return current;
@@ -1242,19 +1349,21 @@ export function FolderRoute({
   );
   const requestActionForThreads = useCallback(
     (threadIds: string[], action: ThreadBulkAction) => {
-      if (threadIds.length === 0 || bulkActionRequest) return;
-      bulkActionSequence.current += 1;
-      setBulkActionState({
-        scope: selectionScope,
-        request: {
-          id: bulkActionSequence.current,
-          threadIds,
-          action,
-        },
-        status: "",
+      const ids = new Set(threadIds);
+      const threads = selectionTargets.items.filter((thread) => ids.has(thread.id));
+      if (threads.length === 0) return;
+      const id = ++bulkActionSequence.current;
+      setBulkActionState({ scope: selectionScope, id, status: "" });
+      void runThreadAction({ view: folder, threads, action }).then((result) => {
+        if (result.failed > 0 || actionDestination(action)) return;
+        setBulkActionState((current) => {
+          if (current.scope !== selectionScope || current.id !== id) return current;
+          const label = result.total === 1 ? "conversation" : "conversations";
+          return { ...current, status: `Updated ${result.total} ${label}` };
+        });
       });
     },
-    [bulkActionRequest, selectionScope],
+    [folder, runThreadAction, selectionScope, selectionTargets.items],
   );
   const requestBulkAction = useCallback(
     (action: ThreadBulkAction) => {
@@ -1284,30 +1393,6 @@ export function FolderRoute({
       });
     },
     [account.capabilities, requestActionForThreads, selectionTargets.items],
-  );
-  const completeBulkAction = useCallback(
-    (id: number, result: ThreadBulkActionResult) => {
-      setBulkActionState((current) => {
-        if (
-          current.scope !== selectionScope ||
-          current.request?.id !== id
-        ) {
-          return current;
-        }
-        const succeeded = result.total - result.failed;
-        const conversationLabel =
-          result.total === 1 ? "conversation" : "conversations";
-        const status =
-          result.failed === 0
-            ? `Updated ${result.total} ${conversationLabel}`
-            : succeeded === 0
-              ? `Unable to update ${result.total} ${conversationLabel}`
-              : `Updated ${succeeded} of ${result.total} conversations`;
-        return { ...current, request: null, status };
-      });
-      router.refresh();
-    },
-    [router, selectionScope],
   );
   const dropSelection = useCallback(
     (target: ThreadDropTarget) => {
@@ -1351,6 +1436,7 @@ export function FolderRoute({
   const search = searchState.value;
 
   useEffect(() => {
+    if (preview) return;
     const next = search.trim();
     if (next === (query.q ?? "")) return;
     const handle = window.setTimeout(() => {
@@ -1364,7 +1450,7 @@ export function FolderRoute({
       );
     }, 250);
     return () => window.clearTimeout(handle);
-  }, [account.id, folder, query, router, search]);
+  }, [account.id, folder, preview, query, router, search]);
 
   const filtered = Boolean(
     query.q?.trim() || query.unread || query.hasAttachment,
@@ -1395,7 +1481,6 @@ export function FolderRoute({
             supportsSort={account.capabilities.includes("sort")}
             selectionTargets={selectionTargets}
             selectedThreadIds={selectedThreadIds}
-            bulkActing={Boolean(bulkActionRequest)}
             bulkActionStatus={bulkActionStatus}
             onBulkAction={requestBulkAction}
             onSelectionChange={replaceSelection}
@@ -1412,14 +1497,13 @@ export function FolderRoute({
         folder={folder}
         initialPage={initialPage}
         query={query}
+        preview={preview}
         selectedThreadIds={selectedThreadIds}
         onSelectionChange={updateSelection}
         onToggleSelectedUnread={toggleSelectedUnread}
         onToggleActiveUnread={toggleActiveUnread}
         onSelectionTargetsChange={updateSelectionTargets}
         selectionResetKey={selectionResetKey}
-        bulkActionRequest={bulkActionRequest}
-        onBulkActionComplete={completeBulkAction}
         onSelectionDrop={dropSelection}
       />
     </>
@@ -1428,44 +1512,38 @@ export function FolderRoute({
 
 function FolderResults({
   folder,
-  initialPage,
+  initialPage: incomingPage,
   query,
+  preview,
   selectedThreadIds,
   onSelectionChange,
   onToggleSelectedUnread,
   onToggleActiveUnread,
   onSelectionTargetsChange,
   selectionResetKey,
-  bulkActionRequest,
-  onBulkActionComplete,
   onSelectionDrop,
 }: {
   folder: MailViewId;
   initialPage: ThreadListPage;
   query: ThreadListQuery;
+  preview: boolean;
   selectedThreadIds: ReadonlySet<string>;
   onSelectionChange: (selectedIds: Set<string>) => void;
   onToggleSelectedUnread: () => void;
   onToggleActiveUnread: (threadId: string) => void;
-  onSelectionTargetsChange: (targets: ThreadSelectionTargets) => void;
+  onSelectionTargetsChange: (targets: ThreadSelectionTargets<Thread>) => void;
   selectionResetKey: number;
-  bulkActionRequest: ThreadBulkActionRequest | null;
-  onBulkActionComplete: (
-    id: number,
-    result: ThreadBulkActionResult,
-  ) => void;
   onSelectionDrop: (target: ThreadDropTarget) => void;
 }) {
-  const router = useRouter();
   const {
     account,
     collections,
-    adjustArchiveCounts,
-    adjustMoveCounts,
-    adjustStarredCounts,
-    adjustUnreadCounts,
+    deleteDraft,
     openThreadComposer,
-    updateThreadViewUnread,
+    navigatePane,
+    folderScroll,
+    rememberFolderPage,
+    runThreadAction,
     compose,
     pending,
     preferences,
@@ -1473,16 +1551,75 @@ function FolderResults({
     sendPendingNow,
     settlePendingSend,
   } = useMailShell();
-  const [threads, setThreads] = useState(() =>
-    applyRecentThreadChanges(account.id, folder, initialPage.threads),
-  );
-  const [hasMore, setHasMore] = useState(initialPage.hasMore);
-  const [sourcePage, setSourcePage] = useState(initialPage);
+  const listRef = useRef<HTMLDivElement>(null);
+  const scrollKey = folderPageCacheKey(folder, threadQueryToSearch(query).toString());
+  useLayoutEffect(() => {
+    const saved = folderScroll.get(scrollKey);
+    if (listRef.current && saved !== undefined) listRef.current.scrollTop = saved;
+  }, [folderScroll, scrollKey]);
+  const openThread = useCallback((id: string) => {
+    if (listRef.current) folderScroll.set(scrollKey, listRef.current.scrollTop);
+    navigatePane(mailThreadHref(folder, id, query, account.id));
+  }, [account.id, folder, folderScroll, navigatePane, query, scrollKey]);
+  const threadChanges = useThreadChanges();
+  const [sourcePage, setSourcePage] = useState(incomingPage);
+  const initialPage = isOlderSnapshot(incomingPage.threads, sourcePage.threads)
+    ? sourcePage
+    : incomingPage;
+  /** Rows after page one, which every refresh replaces. */
+  const [more, setMore] = useState<{
+    signature: string;
+    pages: Thread[][];
+    hasMore: boolean;
+  } | null>(null);
+  const refetching = useRef(false);
+  const [deletedDrafts, setDeletedDrafts] =
+    useState<ReadonlySet<string>>(EMPTY_THREAD_SELECTION);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [keyboardActiveThreadId, setKeyboardActiveThreadId] = useState<
+  const [keyboardThreadId, setKeyboardActiveThreadId] = useState<
     string | null
   >(null);
+
+  if (sourcePage !== initialPage) {
+    setSourcePage(initialPage);
+    setMore((current) => {
+      if (!current || !initialPage.hasMore) return null;
+      const pushedOff = rowsPushedOffPage(sourcePage, initialPage, query);
+      return pushedOff.length > 0
+        ? { ...current, pages: [pushedOff, ...current.pages] }
+        : current;
+    });
+  }
+
+  const hasMore = more?.hasMore ?? initialPage.hasMore;
+  const signature = threadPageSignature(initialPage);
+  const threads = useMemo(() => {
+    void threadChanges;
+    return mergeThreadPages([
+      applyRecentThreadChanges(account.id, folder, initialPage.threads, {
+        query,
+        restore: true,
+        hasMore: initialPage.hasMore,
+      }),
+      ...(more?.pages ?? []).map((page) =>
+        applyRecentThreadChanges(account.id, folder, page, { query }),
+      ),
+    ]).filter((thread) => !thread.draftId || !deletedDrafts.has(thread.draftId));
+  }, [
+    account.id,
+    deletedDrafts,
+    folder,
+    initialPage,
+    more?.pages,
+    query,
+    threadChanges,
+  ]);
+  const keyboardActiveThreadId = threads.some(
+    (thread) => thread.id === keyboardThreadId,
+  )
+    ? keyboardThreadId
+    : null;
   const renderedThreadIds = useMemo(
     () => new Set(threads.map((thread) => thread.id)),
     [threads],
@@ -1502,52 +1639,68 @@ function FolderResults({
         }
     : undefined;
 
-  const archiveActiveThread = useCallback(
-    async (threadId: string) => {
-      const thread = threads.find((item) => item.id === threadId);
-      if (!thread) return;
-      if (folder === "archived") {
-        await persistThreadMove(account.id, threadId, "inbox", folder);
-        adjustMoveCounts(folder, "inbox", thread.unread, 1);
-      } else {
-        await persistThreadArchive(account.id, threadId, folder);
-        adjustArchiveCounts(folder, thread.unread, 1);
+  // Moves the highlight on before the row leaves, so the next key press works.
+  const moveActiveThread = useCallback(
+    (thread: Thread, action: ThreadBulkAction) => {
+      setKeyboardActiveThreadId((current) =>
+        current === thread.id
+          ? (threadAfterMove(threads, thread.id)?.id ?? null)
+          : current,
+      );
+      void runThreadAction({ view: folder, threads: [thread], action });
+    },
+    [folder, runThreadAction, threads],
+  );
+
+  const removeDraftRow = useCallback(
+    async (draftId?: string) => {
+      if (draftId && (await deleteDraft(draftId))) {
+        setDeletedDrafts((current) => new Set([...current, draftId]));
       }
-      setThreads((current) => current.filter((item) => item.id !== threadId));
-      onSelectionChange(
-        new Set([...selectedThreadIds].filter((id) => id !== threadId)),
-      );
-      void invalidateMailAccountCache(account.id).catch(() => null);
     },
-    [
-      account.id,
-      adjustArchiveCounts,
-      adjustMoveCounts,
+    [deleteDraft],
+  );
+
+  // Conversations opened from here step through the rows that are loaded now.
+  useEffect(() => {
+    if (preview) return;
+    rememberFolderPage(
       folder,
-      onSelectionChange,
-      selectedThreadIds,
-      threads,
-    ],
-  );
+      threadQueryToSearch({ ...query, limit: undefined, offset: 0 }).toString(),
+      { ...initialPage, threads, hasMore },
+    );
+  }, [folder, hasMore, initialPage, preview, query, rememberFolderPage, threads]);
 
-  const deleteDraft = useCallback(
-    async (threadId: string, draftId?: string) => {
-      if (!draftId) return;
-      await removeDraft(account.id, draftId);
-      setThreads((current) => current.filter((item) => item.id !== threadId));
-      onSelectionChange(
-        new Set([...selectedThreadIds].filter((id) => id !== threadId)),
+  // Rows after page one can move or change too. Fetch them again whenever page
+  // one shows that something did, and keep the current ones until that is done.
+  useEffect(() => {
+    if (!more || more.signature === signature || refetching.current) return;
+    refetching.current = true;
+    const count = mergeThreadPages(more.pages).length;
+    void (async () => {
+      const pages: Thread[][] = [];
+      let offset = initialPage.threads.length;
+      const end = offset + count;
+      let next = true;
+      while (next && offset < end) {
+        const page = await fetchThreadPage(account.id, folder, {
+          ...query,
+          limit: Math.min(50, Math.max(PAGE_SIZE, end - offset)),
+          offset,
+        });
+        if (!page) return;
+        pages.push(page.threads);
+        offset += page.threads.length;
+        next = page.hasMore && page.threads.length > 0;
+      }
+      // Leave rows that changed meanwhile to the next refresh.
+      setMore((current) =>
+        current === more ? { signature, pages, hasMore: next } : current,
       );
-      void invalidateMailAccountCache(account.id).catch(() => null);
-    },
-    [account.id, onSelectionChange, selectedThreadIds],
-  );
-
-  if (sourcePage !== initialPage) {
-    setSourcePage(initialPage);
-    setThreads(applyRecentThreadChanges(account.id, folder, initialPage.threads));
-    setHasMore(initialPage.hasMore);
-  }
+    })().finally(() => {
+      refetching.current = false;
+    });
+  }, [account.id, folder, initialPage, more, query, signature]);
 
   useEffect(() => {
     for (const item of pending) {
@@ -1592,9 +1745,17 @@ function FolderResults({
         (selectedThreadIds.size === 1
           ? selectedThreadIds.values().next().value
           : undefined);
+      const activeThread = threads.find((item) => item.id === activeThreadId);
+      const move = activeThread
+        ? moveForEvent(event, threadFolder(folder, activeThread), account, preferences)
+        : null;
+      if (activeThread && move) {
+        event.preventDefault();
+        moveActiveThread(activeThread, move);
+        return;
+      }
       if (
         activeThreadId &&
-        !isTyping(event) &&
         (enabledKeybindMatchesEvent(
           event,
           keybinds.reply,
@@ -1604,24 +1765,9 @@ function FolderResults({
             event,
             keybinds.forward,
             preferences.singleKeyShortcuts,
-          ) ||
-          enabledKeybindMatchesEvent(
-            event,
-            keybinds.archive,
-            preferences.singleKeyShortcuts,
           ))
       ) {
         event.preventDefault();
-        if (
-          enabledKeybindMatchesEvent(
-            event,
-            keybinds.archive,
-            preferences.singleKeyShortcuts,
-          )
-        ) {
-          void archiveActiveThread(activeThreadId);
-          return;
-        }
         const mode = enabledKeybindMatchesEvent(
           event,
           keybinds.reply,
@@ -1630,7 +1776,7 @@ function FolderResults({
           ? "reply"
           : "forward";
         openThreadComposer(activeThreadId, mode);
-        router.push(mailThreadHref(folder, activeThreadId, query, account.id));
+        openThread(activeThreadId);
         return;
       }
 
@@ -1649,9 +1795,9 @@ function FolderResults({
       if (movingDown || movingUp) {
         if (threads.length === 0) return;
         event.preventDefault();
-        setKeyboardActiveThreadId((currentId) => {
+        setKeyboardActiveThreadId(() => {
           const currentIndex = threads.findIndex(
-            (thread) => thread.id === currentId,
+            (thread) => thread.id === keyboardActiveThreadId,
           );
           const nextIndex =
             currentIndex < 0
@@ -1701,33 +1847,37 @@ function FolderResults({
           }
           onSelectionChange(next);
         } else {
-          router.push(
-            mailThreadHref(folder, keyboardActiveThreadId, query, account.id),
-          );
+          openThread(keyboardActiveThreadId);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
-    account.id,
+    account,
     folder,
     keyboardActiveThreadId,
+    moveActiveThread,
     onToggleActiveUnread,
     onToggleSelectedUnread,
     onSelectionChange,
     openThreadComposer,
-    archiveActiveThread,
-    preferences.keybinds,
-    preferences.singleKeyShortcuts,
+    preferences,
     query,
-    router,
+    openThread,
     selectedThreadIds,
     threads,
   ]);
 
   return (
-    <div {...stylex.props(styles.readerList)}>
+    <div
+      ref={listRef}
+      onScroll={(event) => {
+        const list = event.currentTarget;
+        if (list.getClientRects().length) folderScroll.set(scrollKey, list.scrollTop);
+      }}
+      {...stylex.props(styles.readerList)}
+    >
       {loadError ? (
         <div role="alert" {...stylex.props(styles.empty)}>
           <div {...stylex.props(styles.emptyTitle)}>
@@ -1762,7 +1912,6 @@ function FolderResults({
             ))}
           <ThreadList
             account={account}
-            folder={folder}
             threads={threads}
             query={query}
             hasMore={hasMore}
@@ -1770,13 +1919,12 @@ function FolderResults({
             hrefForThread={(id) =>
               mailThreadHref(folder, id, query, account.id)
             }
+            onOpen={openThread}
             onCompose={compose}
-            onUnreadChange={adjustUnreadCounts}
-            onThreadUnreadChange={updateThreadViewUnread}
-            onArchive={adjustArchiveCounts}
-            onDelete={deleteDraft}
-            onMove={adjustMoveCounts}
-            onStar={adjustStarredCounts}
+            onAction={(items, action) =>
+              runThreadAction({ view: folder, threads: items, action })
+            }
+            onDelete={(_id, draftId) => void removeDraftRow(draftId)}
             onMore={() => void loadMore()}
             density={preferences.density}
             messagePreview={preferences.messagePreview}
@@ -1788,8 +1936,6 @@ function FolderResults({
             onSelectionChange={onSelectionChange}
             onSelectionTargetsChange={onSelectionTargetsChange}
             selectionResetKey={selectionResetKey}
-            bulkActionRequest={bulkActionRequest}
-            onBulkActionComplete={onBulkActionComplete}
             onSelectionDrop={onSelectionDrop}
           />
         </>
@@ -1801,24 +1947,57 @@ function FolderResults({
     if (loadingMore) return;
     setLoadingMore(true);
     setLoadError(false);
-    const params = threadQueryToSearch({
+    // Rows that were moved away no longer count on the server either, so an
+    // offset that ignored them would skip conversations.
+    const page = await fetchThreadPage(account.id, folder, {
       ...query,
       limit: PAGE_SIZE,
       offset: threads.length,
     });
-    params.set("folder", folder);
-    params.set("account", account.id);
-    const response = await fetch(`/api/mail/threads?${params}`).catch(() => null);
-    if (!response?.ok) {
+    if (page) {
+      setMore((current) => ({
+        signature: current?.signature ?? signature,
+        pages: [...(current?.pages ?? []), page.threads],
+        hasMore: page.hasMore,
+      }));
+    } else {
       setLoadError(true);
-      setLoadingMore(false);
-      return;
     }
-    const page = (await response.json()) as ThreadListPage;
-    setThreads((current) => [...current, ...page.threads]);
-    setHasMore(page.hasMore);
     setLoadingMore(false);
   }
+}
+
+async function fetchThreadPage(
+  accountId: string,
+  folder: MailViewId,
+  query: ThreadListQuery,
+) {
+  const params = threadQueryToSearch(query);
+  params.set("folder", folder);
+  params.set("account", accountId);
+  const started = beginMailboxRequest();
+  const response = await fetch(`/api/mail/threads?${params}`, { cache: "no-store" }).catch(() => null);
+  if (!response?.ok) return null;
+  const page = (await response.json().catch(() => null)) as ThreadListPage | null;
+  if (page) keepListAge(page.threads, started);
+  return page;
+}
+
+/** The move a shortcut asks for, given the folder the conversation is in. */
+function moveForEvent(
+  event: KeyboardEvent,
+  folder: string,
+  account: MailAccount,
+  { keybinds, singleKeyShortcuts }: UserPreferences,
+): ThreadBulkAction | null {
+  if (!account.capabilities.includes("archive") || !canMoveThread(folder)) return null;
+  const pressed = (id: "archive" | "moveToInbox") =>
+    enabledKeybindMatchesEvent(event, keybinds[id], singleKeyShortcuts);
+  if (pressed("archive") && folder !== "archived") return { type: "archive" };
+  if ((pressed("archive") || pressed("moveToInbox")) && canMoveToInbox(folder)) {
+    return { type: "move", destination: "inbox" };
+  }
+  return null;
 }
 
 export function ThreadRoute({
@@ -1830,14 +2009,11 @@ export function ThreadRoute({
   detail: ThreadDetail;
   query: ThreadListQuery;
 }) {
-  const router = useRouter();
   const {
     account,
+    navigatePane,
     collections,
-    adjustArchiveCounts,
-    adjustMoveCounts,
-    adjustStarredCounts,
-    adjustUnreadCounts,
+    runThreadAction,
     userEmail,
     sessionUser,
     ownEmails,
@@ -1847,7 +2023,6 @@ export function ThreadRoute({
     clearRecalled,
     sending,
     registerView,
-    updateThreadViewUnread,
     recallSend,
     sendPendingNow,
     settlePendingSend,
@@ -1860,16 +2035,12 @@ export function ThreadRoute({
   } = useMailShell();
   const [replyMode, setReplyMode] = useState<ReplyMode | null>(null);
   const [animateReplyComposer, setAnimateReplyComposer] = useState(true);
-  const [unreadState, setUnreadState] = useState({
-    threadId: detail.id,
-    unread: detail.unread,
-  });
-  const autoReadThread = useRef<string | null>(null);
-  if (unreadState.threadId !== detail.id) {
-    setUnreadState({ threadId: detail.id, unread: detail.unread });
-  }
-  const threadUnread =
-    unreadState.threadId === detail.id ? unreadState.unread : detail.unread;
+  useThreadChanges();
+  // The server copy can be older than a change made here or in a list.
+  const current = applyRecentChangesToThread(account.id, detail);
+  const threadUnread = current.unread;
+  const currentFolder = threadFolder(folder, current);
+  const openedThread = useRef<string | null>(null);
   const href = mailThreadHref(folder, detail.id, query, account.id);
   const queryString = threadQueryToSearch({
     ...query,
@@ -1889,60 +2060,103 @@ export function ThreadRoute({
       ? navigationState.page
       : getFolderPage(folder, queryString);
 
-  useEffect(() => {
-    if (navigationPage) return;
+  // Read conversations stay in the order, or an unread list would lose its place.
+  const recentNavigation = (keepRead: boolean) =>
+    navigationPage
+      ? applyRecentThreadChanges(account.id, folder, navigationPage.threads, {
+          query,
+          keepRead,
+        })
+      : [];
+  const listedIds = new Set(
+    recentNavigation(true).map((thread) => thread.id),
+  );
+  const { previous: previousThread, next: nextThread } = threadNeighbours(
+    navigationPage?.threads ?? EMPTY_THREADS,
+    detail.id,
+    (thread) => listedIds.has(thread.id),
+  );
+  const navigationOffset = !navigationPage
+    ? 0
+    : navigationPage.hasMore &&
+        !nextThread &&
+        navigationPage.threads.some((thread) => thread.id === detail.id)
+      ? recentNavigation(false).length
+      : null;
 
+  // Loads the list, or the rows after the last one that is known.
+  useEffect(() => {
+    if (navigationOffset === null) return;
     let active = true;
-    const params = new URLSearchParams(queryString);
-    params.set("folder", folder);
-    params.set("account", account.id);
-    void fetch(`/api/mail/threads?${params}`)
-      .then((response) => (response.ok ? response.json() : null))
-      .then((page: ThreadListPage | null) => {
-        if (!active || !page) return;
-        rememberFolderPage(folder, queryString, page);
-        setNavigationState({ key: navigationKey, page });
-      })
-      .catch(() => null);
+    void fetchThreadPage(
+      account.id,
+      folder,
+      threadQueryFromSearch(
+        new URLSearchParams([
+          ...new URLSearchParams(queryString),
+          ["offset", String(navigationOffset)],
+        ]),
+      ),
+    ).then((page) => {
+      if (!active || !page) return;
+      const known = getFolderPage(folder, queryString);
+      const next = {
+        ...page,
+        threads: known
+          ? keepListAge(
+              mergeThreadPages([known.threads, page.threads]),
+              known.threads,
+            )
+          : page.threads,
+      };
+      rememberFolderPage(folder, queryString, next);
+      setNavigationState({ key: navigationKey, page: next });
+    });
     return () => {
       active = false;
     };
   }, [
     account.id,
     folder,
+    getFolderPage,
     navigationKey,
-    navigationPage,
+    navigationOffset,
     queryString,
     rememberFolderPage,
   ]);
 
-  useEffect(() => {
-    document.title = `${detail.subject || "Conversation"} · Remail`;
-  }, [detail.subject]);
+  const threadSummary = useMemo<Thread>(() => {
+    const { messages, ...summary } = detail;
+    return {
+      ...summary,
+      messageCount: messages.length,
+      folder: currentFolder,
+      unread: threadUnread,
+    };
+  }, [currentFolder, detail, threadUnread]);
 
+  // Opening a conversation reads it once. Replies that arrive while it is open
+  // stay unread, and a failed save is not repeated in a loop.
   useEffect(() => {
-    if (!threadUnread || autoReadThread.current === detail.id) return;
-    autoReadThread.current = detail.id;
-    setUnreadState({ threadId: detail.id, unread: false });
-    adjustUnreadCounts(folder, -1);
-    void persistThreadUnread(account.id, detail.id, false)
-      .then(() => {
-        void invalidateMailAccountCache(account.id).catch(() => null);
-      })
-      .catch(() => {
-        autoReadThread.current = null;
-        setUnreadState({ threadId: detail.id, unread: true });
-        adjustUnreadCounts(folder, 1);
-        updateThreadViewUnread(detail.id, true);
-      });
-  }, [
-    account.id,
-    adjustUnreadCounts,
-    detail.id,
-    folder,
-    threadUnread,
-    updateThreadViewUnread,
-  ]);
+    if (openedThread.current === detail.id) return;
+    // A cached copy can miss the reply that made this conversation unread.
+    if (hasNewerActivity(account.id, detail)) return;
+    openedThread.current = detail.id;
+    void runThreadAction({
+      view: folder,
+      threads: [threadSummary],
+      action: { type: "unread", unread: false },
+      silent: true,
+    });
+  }, [account.id, detail, folder, runThreadAction, threadSummary]);
+
+  // Hidden routes stay mounted. Showing one again counts as opening it.
+  useEffect(
+    () => () => {
+      openedThread.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     registerView({
@@ -1960,13 +2174,6 @@ export function ThreadRoute({
       detail.messages.some((message) => message.id === recalled.input.inReplyTo),
   );
   const effectiveReplyMode = replyMode ?? (recalledReply ? "reply" : null);
-  const navigationThreads = navigationPage?.threads ?? EMPTY_THREADS;
-  const threadIndex = navigationThreads.findIndex((thread) => thread.id === detail.id);
-  const previousThread = threadIndex > 0 ? navigationThreads[threadIndex - 1] : null;
-  const nextThread =
-    threadIndex >= 0 && threadIndex < navigationThreads.length - 1
-      ? navigationThreads[threadIndex + 1]
-      : null;
 
   const updateReplyMode = useCallback(
     (next: ReplyMode | null) => {
@@ -1991,32 +2198,49 @@ export function ThreadRoute({
     updateReplyMode,
   ]);
 
-  const toggleThreadUnread = useCallback(() => {
-    const unread = !threadUnread;
-    setUnreadState({ threadId: detail.id, unread });
-    updateThreadViewUnread(detail.id, unread);
-    adjustUnreadCounts(folder, unread ? 1 : -1);
-    void persistThreadUnread(account.id, detail.id, unread)
-      .then(() => {
-        void invalidateMailAccountCache(account.id).catch(() => null);
-      })
-      .catch(() => {
-        setUnreadState({ threadId: detail.id, unread: !unread });
-        updateThreadViewUnread(detail.id, !unread);
-        adjustUnreadCounts(folder, unread ? -1 : 1);
+  const setThreadUnread = useCallback(
+    async (unread: boolean) => {
+      await runThreadAction({
+        view: folder,
+        threads: [threadSummary],
+        action: { type: "unread", unread },
       });
-  }, [
-    account.id,
-    adjustUnreadCounts,
-    detail.id,
-    folder,
-    threadUnread,
-    updateThreadViewUnread,
-  ]);
+    },
+    [folder, runThreadAction, threadSummary],
+  );
 
   const returnToFolder = useCallback(() => {
-    window.location.replace(mailFolderHref(folder, query, account.id));
-  }, [account.id, folder, query]);
+    navigatePane(mailFolderHref(folder, query, account.id), "replace");
+  }, [account.id, folder, navigatePane, query]);
+
+  const afterMove = nextThread ?? previousThread;
+  const afterMoveHref = afterMove
+    ? mailThreadHref(folder, afterMove.id, query, account.id)
+    : mailFolderHref(folder, query, account.id);
+  const moveThread = useCallback(
+    async (action: ThreadBulkAction) => {
+      // Leaving would throw away what is being written.
+      const writing = effectiveReplyMode !== null;
+      const moved = runThreadAction({
+        view: folder,
+        threads: [threadSummary],
+        action,
+        note: writing ? "Your unsent message is still open." : undefined,
+        onUndo: writing ? undefined : () => navigatePane(href),
+      });
+      if (!writing) navigatePane(afterMoveHref, "replace");
+      await moved;
+    },
+    [
+      afterMoveHref,
+      effectiveReplyMode,
+      folder,
+      href,
+      navigatePane,
+      runThreadAction,
+      threadSummary,
+    ],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -2048,28 +2272,11 @@ export function ThreadRoute({
         updateReplyMode("forward");
         return;
       }
-      if (
-        enabledKeybindMatchesEvent(
-          event,
-          keybinds.archive,
-          preferences.singleKeyShortcuts,
-        ) &&
-        account.capabilities.includes("archive")
-      ) {
+      const move = moveForEvent(event, currentFolder, account, preferences);
+      if (move) {
         event.preventDefault();
-        const archiveRequest = folder === "archived"
-          ? persistThreadMove(account.id, detail.id, "inbox", folder)
-          : persistThreadArchive(account.id, detail.id, folder);
-        void archiveRequest
-          .then(() => invalidateMailAccountCache(account.id))
-          .then(() => {
-            if (folder === "archived") {
-              adjustMoveCounts(folder, "inbox", threadUnread, 1);
-            } else {
-              adjustArchiveCounts(folder, threadUnread, 1);
-            }
-            returnToFolder();
-          });
+        // Holding the key down must not archive one conversation after another.
+        if (!event.repeat) void moveThread(move);
         return;
       }
       if (
@@ -2081,24 +2288,19 @@ export function ThreadRoute({
         account.capabilities.includes("markUnread")
       ) {
         event.preventDefault();
-        toggleThreadUnread();
+        void setThreadUnread(!threadUnread);
         return;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
-    account.capabilities,
-    account.id,
-    adjustArchiveCounts,
-    adjustMoveCounts,
-    detail.id,
-    folder,
-    returnToFolder,
+    account,
+    currentFolder,
+    moveThread,
+    preferences,
+    setThreadUnread,
     threadUnread,
-    preferences.keybinds,
-    preferences.singleKeyShortcuts,
-    toggleThreadUnread,
     updateReplyMode,
   ]);
 
@@ -2110,10 +2312,13 @@ export function ThreadRoute({
           <ThreadToolbar
             messageCount={detail.messages.length}
             mode={effectiveReplyMode}
-            starred={Boolean(detail.favorite)}
-            folder={folder}
+            starred={Boolean(current.favorite)}
+            folder={currentFolder}
             collections={collections}
-            selectedCollectionIds={detail.collectionIds ?? []}
+            selectedCollectionIds={[
+              ...(detail.collectionIds ?? []),
+              collectionIdFromView(currentFolder) ?? "",
+            ]}
             canMarkUnread={account.capabilities.includes("markUnread")}
             canStar={account.capabilities.includes("star")}
             canArchive={account.capabilities.includes("archive")}
@@ -2123,65 +2328,45 @@ export function ThreadRoute({
             hasNext={Boolean(nextThread)}
             onMode={updateReplyMode}
             onMarkUnread={async () => {
-              await persistThreadUnread(account.id, detail.id, true);
-              await invalidateMailAccountCache(account.id);
-              updateThreadViewUnread(detail.id, true);
-              adjustUnreadCounts(folder, 1);
-              returnToFolder();
+              const saved = setThreadUnread(true);
+              if (effectiveReplyMode === null) returnToFolder();
+              await saved;
             }}
             onStar={async (starred) => {
-              await persistThreadStarred(account.id, detail.id, starred);
-              await invalidateMailAccountCache(account.id);
-              adjustStarredCounts(starred, 1);
+              const saved = runThreadAction({
+                view: folder,
+                threads: [threadSummary],
+                action: { type: "starred", starred },
+              });
               if (!starred && folder === "starred") returnToFolder();
-              else router.refresh();
+              await saved;
             }}
-            onArchive={async () => {
-              await persistThreadArchive(account.id, detail.id, folder);
-              await invalidateMailAccountCache(account.id);
-              adjustArchiveCounts(folder, threadUnread, 1);
-              returnToFolder();
-            }}
-            onMove={async (destination) => {
-              await persistThreadMove(
-                account.id,
-                detail.id,
-                destination,
-                folder,
-              );
-              await invalidateMailAccountCache(account.id);
-              adjustMoveCounts(folder, destination, threadUnread, 1);
-              returnToFolder();
-            }}
+            onArchive={() => moveThread({ type: "archive" })}
+            onMove={(destination) => moveThread({ type: "move", destination })}
             onCollection={async (collection, selected) => {
-              await persistThreadCollection(
-                account.id,
-                detail.id,
-                collection.id,
+              const action: ThreadBulkAction = {
+                type: "collection",
+                collectionId: collection.id,
                 selected,
-                folder,
-              );
-              await invalidateMailAccountCache(account.id);
+                removeFromList: collection.kind === "folder",
+              };
               if (collection.kind === "folder") {
-                router.replace(
-                  mailFolderHref(
-                    collectionViewId(collection.id),
-                    undefined,
-                    account.id,
-                  ),
-                );
-              } else if (
-                !selected &&
-                collectionViewId(collection.id) === folder
-              ) {
-                returnToFolder();
+                await moveThread(action);
                 return;
               }
-              router.refresh();
+              const saved = runThreadAction({
+                view: folder,
+                threads: [threadSummary],
+                action,
+              });
+              if (!selected && collectionViewId(collection.id) === folder) {
+                returnToFolder();
+              }
+              await saved;
             }}
             onPrevious={() => {
               if (previousThread) {
-                router.push(
+                navigatePane(
                   mailThreadHref(
                     folder,
                     previousThread.id,
@@ -2193,7 +2378,7 @@ export function ThreadRoute({
             }}
             onNext={() => {
               if (nextThread) {
-                router.push(
+                navigatePane(
                   mailThreadHref(folder, nextThread.id, query, account.id),
                 );
               }
@@ -2257,6 +2442,7 @@ export function DraftRoute({ detail }: { detail: ThreadDetail }) {
     const message = detail.messages.at(-1);
     if (!message || !detail.draftId) return;
     openDraft({
+      ...message.draftContext,
       from: message.from.email || undefined,
       to: message.to.map((address) => address.email).join(", "),
       cc: message.cc?.map((address) => address.email).join(", ") ?? "",
@@ -2328,6 +2514,7 @@ function isTyping(event: KeyboardEvent) {
     target &&
       (target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
         target.isContentEditable),
   );
 }

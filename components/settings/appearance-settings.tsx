@@ -8,6 +8,7 @@ import { collectionViewId } from "@/lib/mail/routes";
 import { senderAliasOnDomain } from "@/lib/mail/identity";
 import { isValidSenderAlias, normalizeSenderAlias } from "@/lib/mail/sender-aliases";
 import type { UserPreferences } from "@/lib/preferences";
+import { NotificationSettings } from "./notification-settings";
 import {
   ChoiceSetting,
   SettingsActions,
@@ -97,7 +98,7 @@ export function AppearanceSettings() {
   return (
     <SettingsPage
       title="Appearance & reading"
-      description="Set the theme, message layout, and composing defaults."
+      description="Set the theme, message layout, composing defaults, and notifications."
     >
       <SettingsCard title="Appearance">
         <ChoiceSetting
@@ -205,6 +206,8 @@ export function AppearanceSettings() {
           </SettingsActions>
         ) : null}
       </SettingsCard>
+
+      <NotificationSettings />
     </SettingsPage>
   );
 }

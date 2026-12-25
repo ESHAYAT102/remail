@@ -3,7 +3,17 @@ const path = require("path");
 const dev = process.env.NODE_ENV !== "production";
 
 module.exports = {
-  presets: ["next/babel"],
+  presets: [
+    [
+      "next/babel",
+      {
+        // Next 16's supported browsers handle Unicode property escapes natively.
+        "preset-env": {
+          targets: { chrome: "111", edge: "111", firefox: "111", safari: "16.4" },
+        },
+      },
+    ],
+  ],
   plugins: [
     [
       "@stylexjs/babel-plugin",

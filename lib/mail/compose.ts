@@ -1,23 +1,21 @@
 import type { ComposeAttachment, ComposeInput } from "./types";
+import { recipientError } from "./addresses.ts";
+import {
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES as MAX_FILE,
+  MAX_ATTACHMENTS_BYTES as MAX_TOTAL,
+} from "./attachment-limits.ts";
 import { MailError } from "./errors.ts";
 import { sanitizeEmailHtml } from "../render/sanitize.ts";
 
-const MAX_FILE = 10 * 1024 * 1024;
-const MAX_TOTAL = 25 * 1024 * 1024;
 const MAX_HEADER = 32 * 1024;
 const MAX_SUBJECT = 998;
 const MAX_TEXT = 20 * 1024 * 1024;
 
-export function parseAddressList(value?: string) {
-  if (!value) return [];
-  return value
-    .split(/[,;]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-    .map((email) => ({ name: "", email }));
-}
+export { parseAddressList } from "./addresses.ts";
 
 export async function filesToAttachments(files: File[]): Promise<ComposeAttachment[]> {
+  if (files.length > MAX_ATTACHMENTS) throw new MailError("Attach up to 25 files.");
   let total = 0;
   const attachments: ComposeAttachment[] = [];
   for (const file of files) {
@@ -43,9 +41,13 @@ export function attachmentBytes(attachment: ComposeAttachment) {
   return Buffer.from(attachment.data, "base64");
 }
 
+/**
+ * Drafts opt in to `attachmentUploadIds` with `acceptUploads`. A caller that
+ * would ignore them is refused, so files are never dropped from a saved draft.
+ */
 export async function composeFromRequest(
   request: Request,
-  options: { requireRecipients?: boolean } = {},
+  options: { requireRecipients?: boolean; acceptUploads?: boolean } = {},
 ): Promise<{
   input: ComposeInput;
   attachmentUploadIds: string[];
@@ -53,10 +55,23 @@ export async function composeFromRequest(
   const type = request.headers.get("content-type") ?? "";
   if (type.includes("multipart/form-data")) {
     const form = await request.formData();
-    const files = form.getAll("files").filter((item): item is File => item instanceof File);
-    const uploadIds = String(form.get("attachmentUploadIds") ?? "")
-      .split(",")
-      .filter(Boolean);
+    const files = form.getAll("files");
+    const uploadIds = form.getAll("attachmentUploadIds").flatMap((value) =>
+      String(value).split(",").filter(Boolean),
+    );
+    if (
+      !files.every((item): item is File => item instanceof File) ||
+      (files.length && uploadIds.length)
+    ) {
+      throw new MailError("Invalid attachments. Attach the files again.");
+    }
+    if (
+      uploadIds.length > 0 &&
+      options.requireRecipients === false &&
+      !options.acceptUploads
+    ) {
+      throw new MailError("These attachments are too large to save in a draft.");
+    }
     return {
       input: validateComposeInput({
         from: String(form.get("from") ?? "") || undefined,
@@ -68,7 +83,9 @@ export async function composeFromRequest(
         html: String(form.get("html") ?? "") || undefined,
         inReplyTo: String(form.get("inReplyTo") ?? "") || undefined,
         threadId: String(form.get("threadId") ?? "") || undefined,
+        forwardOf: String(form.get("forwardOf") ?? "") || undefined,
         draftId: String(form.get("draftId") ?? "") || undefined,
+        sendId: String(form.get("sendId") ?? "") || undefined,
         attachments: files.length ? await filesToAttachments(files) : undefined,
       }, options),
       attachmentUploadIds: uploadIds,
@@ -101,11 +118,22 @@ export function validateComposeInput(
     "\n",
   );
   const html = stringField(input.html, "HTML message", MAX_TEXT);
-  const inReplyTo = stringField(input.inReplyTo, "reply", 512);
-  const threadId = stringField(input.threadId, "thread", 512);
+  const forwardOf = stringField(input.forwardOf, "forwarded message", 512);
+  // A forward starts its own conversation, so it never acts as a reply.
+  const inReplyTo = forwardOf
+    ? undefined
+    : stringField(input.inReplyTo, "reply", 512);
+  const threadId = forwardOf
+    ? undefined
+    : stringField(input.threadId, "thread", 512);
   const draftId = stringField(input.draftId, "draft", 512);
+  const sendId = stringField(input.sendId, "send", 128);
   const attachments = validateAttachments(input.attachments);
   const cleanHtml = styledComposerHtml(html);
+  if (options.requireRecipients !== false) {
+    const problem = recipientError({ to, cc, bcc });
+    if (problem) throw new MailError(problem.message);
+  }
   return {
     from: from?.trim() || undefined,
     to: to.trim(),
@@ -116,7 +144,9 @@ export function validateComposeInput(
     html: cleanHtml,
     inReplyTo,
     threadId,
+    ...(forwardOf ? { forwardOf } : {}),
     draftId,
+    ...(sendId ? { sendId } : {}),
     attachments: attachments.length > 0 ? attachments : undefined,
   };
 }
@@ -164,6 +194,7 @@ function stringField(
 function validateAttachments(value: unknown): ComposeAttachment[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new MailError("Invalid attachments.");
+  if (value.length > MAX_ATTACHMENTS) throw new MailError("Attach up to 25 files.");
   let total = 0;
   return value.map((item) => {
     if (!item || typeof item !== "object") {
@@ -201,9 +232,7 @@ function decodedBase64Size(value: string) {
   if (normalized === "") return 0;
   if (
     normalized.length % 4 !== 0 ||
-    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
-      normalized,
-    )
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)
   ) {
     return null;
   }

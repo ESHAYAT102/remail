@@ -26,7 +26,22 @@ export function isOwnAddress(
   own: readonly string[],
 ): boolean {
   const address = email?.trim().toLowerCase();
-  return Boolean(address) && own.includes(address as string);
+  return Boolean(address) && own.some((item) => item.trim().toLowerCase() === address);
+}
+
+/**
+ * Whether an address is on one of the user's own domains. Use this to choose
+ * who a reply goes to and comes from, never to label a sender as "You".
+ */
+export function isOnOwnDomain(
+  email: string | null | undefined,
+  domains: readonly string[],
+): boolean {
+  const address = email?.trim().toLowerCase() ?? "";
+  const separator = address.lastIndexOf("@");
+  if (separator <= 0) return false;
+  const domain = address.slice(separator + 1);
+  return domains.some((item) => item.trim().toLowerCase() === domain);
 }
 
 /**

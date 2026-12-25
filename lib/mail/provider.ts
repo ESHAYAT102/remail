@@ -34,7 +34,7 @@ export interface MailProvider {
     fromView: MailViewId,
   ): Promise<boolean>;
   getAttachment(id: string, filename?: string): Promise<MailAttachmentDownload | null>;
-  setThreadUnread(id: string, unread: boolean): Promise<boolean>;
+  setThreadUnread(id: string, unread: boolean, readThrough?: Date): Promise<boolean>;
   setThreadStarred(id: string, starred: boolean): Promise<boolean>;
   archiveThread(id: string, fromFolder: MailViewId): Promise<boolean>;
   moveThread(

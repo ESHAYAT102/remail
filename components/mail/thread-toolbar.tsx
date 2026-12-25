@@ -7,6 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Icons } from "@/components/ui/icons";
 import { Menu } from "@/components/ui/menu";
 import type { ReplyMode } from "@/components/mail/thread-view";
+import { canMoveToInbox } from "@/lib/mail/routes";
 import type { MailCollection } from "@/lib/mail/types";
 import { colors, fonts, radius, space } from "@/theme/tokens.stylex";
 
@@ -190,20 +191,15 @@ export function ThreadToolbar({
   onNext: () => void;
 }) {
   const [copyStatus, setCopyStatus] = useState("");
-  const [acting, setActing] = useState(false);
   const [actionStatus, setActionStatus] = useState("");
   const countLabel = `${messageCount} ${messageCount === 1 ? "message" : "messages"}`;
 
   const runAction = async (action: () => Promise<void>) => {
-    if (acting) return;
-    setActing(true);
     setActionStatus("");
     try {
       await action();
     } catch {
       setActionStatus("Unable to update this conversation");
-    } finally {
-      setActing(false);
     }
   };
 
@@ -258,14 +254,23 @@ export function ThreadToolbar({
           secondary
           onMode={onMode}
         />
-        {canArchive && folder !== "archived" ? (
+        {canArchive ? (
           <IconButton
             type="button"
-            aria-label="Archive conversation"
-            disabled={acting}
-            onClick={() => void runAction(onArchive)}
+            aria-label={
+              folder === "archived" ? "Move to inbox" : "Archive conversation"
+            }
+            onClick={() =>
+              void runAction(
+                folder === "archived" ? () => onMove("inbox") : onArchive,
+              )
+            }
           >
-            <Icons.archived size={15} />
+            {folder === "archived" ? (
+              <Icons.inbox size={15} />
+            ) : (
+              <Icons.archived size={15} />
+            )}
           </IconButton>
         ) : null}
         {collections.length > 0 ? (
@@ -299,7 +304,7 @@ export function ThreadToolbar({
                     return (
                       <Menu.Item
                         key={collection.id}
-                        disabled={acting || (isFolder && selected)}
+                        disabled={isFolder && selected}
                         aria-label={
                           isFolder
                             ? `Move to ${collection.name}`
@@ -358,7 +363,6 @@ export function ThreadToolbar({
               <Menu.Popup>
                 {canMarkUnread ? (
                   <Menu.Item
-                    disabled={acting}
                     onClick={() => void runAction(onMarkUnread)}
                   >
                     <span {...stylex.props(styles.optionIcon)}>
@@ -369,7 +373,6 @@ export function ThreadToolbar({
                 ) : null}
                 {canStar ? (
                   <Menu.Item
-                    disabled={acting}
                     onClick={() => void runAction(() => onStar(!starred))}
                   >
                     <span {...stylex.props(styles.optionIcon)}>
@@ -382,7 +385,6 @@ export function ThreadToolbar({
                 ) : null}
                 {canArchive && folder !== "archived" ? (
                   <Menu.Item
-                    disabled={acting}
                     onClick={() => void runAction(onArchive)}
                   >
                     <span {...stylex.props(styles.optionIcon)}>
@@ -391,9 +393,8 @@ export function ThreadToolbar({
                     <span {...stylex.props(styles.optionLabel)}>Archive</span>
                   </Menu.Item>
                 ) : null}
-                {folder === "spam" || folder === "trash" ? (
+                {canMoveToInbox(folder) ? (
                   <Menu.Item
-                    disabled={acting}
                     onClick={() => void runAction(() => onMove("inbox"))}
                   >
                     <span {...stylex.props(styles.optionIcon)}>
@@ -404,7 +405,6 @@ export function ThreadToolbar({
                 ) : null}
                 {canSpam && folder !== "spam" ? (
                   <Menu.Item
-                    disabled={acting}
                     onClick={() => void runAction(() => onMove("spam"))}
                   >
                     <span {...stylex.props(styles.optionIcon)}>
@@ -415,7 +415,6 @@ export function ThreadToolbar({
                 ) : null}
                 {canTrash && folder !== "trash" ? (
                   <Menu.Item
-                    disabled={acting}
                     onClick={() => void runAction(() => onMove("trash"))}
                   >
                     <span {...stylex.props(styles.optionIcon)}>

@@ -162,6 +162,7 @@ export function WorkspaceTabs({
   leading,
   folderIcon,
   onClose,
+  onNavigate,
   onReorder,
   onCompose,
   onActiveEdgeChange,
@@ -171,6 +172,7 @@ export function WorkspaceTabs({
   leading?: React.ReactNode;
   folderIcon?: React.ReactNode;
   onClose: (ids: string[]) => void;
+  onNavigate: (href: string) => void;
   onReorder: (
     sourceId: string,
     targetId: string,
@@ -366,6 +368,10 @@ export function WorkspaceTabs({
                   >
                     <IntentPrefetchLink
                       href={tab.href}
+                      onNavigate={(event) => {
+                        event.preventDefault();
+                        onNavigate(tab.href);
+                      }}
                       draggable={false}
                       prefetchOnMount={
                         tab.kind === "folder" || tab.kind === "thread"

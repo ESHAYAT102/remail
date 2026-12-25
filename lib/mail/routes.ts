@@ -20,6 +20,7 @@ export const mailFolderIds = [
 
 export const mailSettingsSectionIds = [
   "account",
+  "connection",
   "appearance",
   "keybinds",
   "security",
@@ -62,6 +63,21 @@ export function collectionIdFromView(view: string) {
   return view.startsWith("collection:") && view.length > "collection:".length
     ? view.slice("collection:".length)
     : null;
+}
+
+/** Drafts can only be sent or deleted. */
+export function canMoveThread(folder: string) {
+  return folder !== "drafts";
+}
+
+/** Folders that hold mail which was moved out of Inbox. */
+export function canMoveToInbox(folder: string) {
+  return (
+    folder === "archived" ||
+    folder === "spam" ||
+    folder === "trash" ||
+    collectionIdFromView(folder) !== null
+  );
 }
 
 export function isMailView(value: string): value is MailViewId {
@@ -134,11 +150,9 @@ export function mailRouteFromPathname(pathname: string): MailPathRoute | null {
   if (segments[1] === "settings") {
     const rawSection = segments[2] ?? "account";
     const section =
-      rawSection === "accounts" ||
-      rawSection === "domain" ||
-      rawSection === "domains"
-        ? "account"
-        : rawSection;
+      rawSection === "domain" || rawSection === "domains"
+        ? "connection"
+        : rawSection === "accounts" ? "account" : rawSection;
     if (
       segments.length <= 3 &&
       (mailSettingsSectionIds as readonly string[]).includes(section)

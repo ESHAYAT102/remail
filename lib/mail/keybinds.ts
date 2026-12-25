@@ -27,6 +27,8 @@ export const keybindIds = [
   "toggleSelect",
   "toggleSelectAll",
   "archive",
+  "moveToInbox",
+  "undo",
   "reply",
   "forward",
   "search",
@@ -64,6 +66,8 @@ export const KEYBIND_ACTIONS: ReadonlyArray<{
   { id: "reply", label: "Reply", group: "Conversations" },
   { id: "forward", label: "Forward", group: "Conversations" },
   { id: "archive", label: "Archive", group: "Conversations" },
+  { id: "moveToInbox", label: "Move to inbox", group: "Conversations" },
+  { id: "undo", label: "Undo archive or move", group: "Conversations" },
 ];
 
 function combo(key: string, mods?: Partial<Omit<KeyCombo, "key">>): KeyCombo {
@@ -93,6 +97,8 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   reply: [combo("r")],
   forward: [combo("f")],
   archive: [combo("a")],
+  moveToInbox: [combo("i")],
+  undo: [combo("z")],
   search: [combo("/")],
   openSettings: [combo(",", { ctrl: true })],
 };

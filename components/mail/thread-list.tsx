@@ -2,7 +2,6 @@
 
 import {
   useEffect,
-  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -22,17 +21,11 @@ import { Menu } from "@/components/ui/menu";
 import { SelectionCheckbox } from "@/components/mail/selection-checkbox";
 import { useThreadDragControls } from "@/components/mail/thread-drag";
 import { formatShortWhen } from "@/lib/format";
-import {
-  persistThreadArchive,
-  persistThreadCollection,
-  persistThreadMove,
-  persistThreadStarred,
-  persistThreadUnread,
-} from "@/lib/mail/thread-state";
+import { canMoveThread, canMoveToInbox } from "@/lib/mail/routes";
 import {
   collectThreadSelectionTargets,
   updateThreadSelection,
-  type ThreadBulkActionRequest,
+  type ThreadBulkAction,
   type ThreadBulkActionResult,
   type ThreadSelectionTargets,
 } from "@/lib/mail/thread-selection";
@@ -42,7 +35,7 @@ import {
   type KeybindMap,
 } from "@/lib/mail/keybinds";
 import { colors, fonts, radius, space } from "@/theme/tokens.stylex";
-import type { MailAccount, MailViewId, Thread } from "@/lib/mail/types";
+import type { MailAccount, Thread } from "@/lib/mail/types";
 import type {
   DensityPreference,
   MessagePreviewPreference,
@@ -333,6 +326,7 @@ function ThreadRow({
   dragEnabled,
   onDragPointerDown,
   onOpenClickCapture,
+  onOpen,
   reduceMotion,
 }: {
   thread: Thread;
@@ -355,6 +349,7 @@ function ThreadRow({
   dragEnabled: boolean;
   onDragPointerDown: React.PointerEventHandler<HTMLAnchorElement>;
   onOpenClickCapture: React.MouseEventHandler<HTMLAnchorElement>;
+  onOpen: () => void;
   reduceMotion: boolean;
 }) {
   const isPresent = useIsPresent();
@@ -411,13 +406,12 @@ function ThreadRow({
         title={title}
         onPointerDown={onDragPointerDown}
         onClickCapture={onOpenClickCapture}
+        onNavigate={(event) => {
+          event.preventDefault();
+          onOpen();
+        }}
         onClick={(event) => {
-          if (!event.metaKey && !event.ctrlKey && !event.shiftKey) {
-            if (!event.defaultPrevented) {
-              document.title = `${thread.subject || "Conversation"} · Remail`;
-            }
-            return;
-          }
+          if (event.defaultPrevented || (!event.metaKey && !event.ctrlKey && !event.shiftKey)) return;
           event.preventDefault();
           onSelect(thread.id, event.shiftKey);
         }}
@@ -538,19 +532,13 @@ function ThreadRow({
                     <Menu.Label>Archive</Menu.Label>
                   </Menu.Item>
                 ) : null}
-                {canArchive && thread.folder === "archived" ? (
-                  <Menu.Item onClick={() => onMove(thread.id, "inbox")}>
-                    <Menu.Icon><Icons.archived size={16} /></Menu.Icon>
-                    <Menu.Label>Unarchive</Menu.Label>
-                  </Menu.Item>
-                ) : null}
                 {thread.folder === "drafts" ? (
                   <Menu.Item onClick={() => onDelete(thread.id, thread.draftId)}>
                     <Menu.Icon><Icons.trash size={16} /></Menu.Icon>
                     <Menu.Label>Delete</Menu.Label>
                   </Menu.Item>
                 ) : null}
-                {(thread.folder === "spam" || thread.folder === "trash") ? (
+                {canMoveToInbox(thread.folder) ? (
                   <Menu.Item onClick={() => onMove(thread.id, "inbox")}>
                     <Menu.Icon><Icons.inbox size={16} /></Menu.Icon>
                     <Menu.Label>Move to inbox</Menu.Label>
@@ -612,19 +600,15 @@ function ThreadListEmpty({
 
 export function ThreadList({
   account,
-  folder,
   threads,
   query,
   hasMore,
   loadingMore,
   hrefForThread,
+  onOpen,
   onCompose,
-  onUnreadChange,
-  onThreadUnreadChange,
-  onArchive,
+  onAction,
   onDelete,
-  onMove,
-  onStar,
   onMore,
   emptyState,
   density = "comfortable",
@@ -636,29 +620,21 @@ export function ThreadList({
   onSelectionChange,
   onSelectionTargetsChange,
   selectionResetKey,
-  bulkActionRequest,
-  onBulkActionComplete,
   onSelectionDrop,
 }: {
   account: MailAccount;
-  folder: MailViewId;
   threads: Thread[];
   query?: { q?: string; unread?: boolean; hasAttachment?: boolean };
   hasMore?: boolean;
   loadingMore?: boolean;
   hrefForThread: (id: string) => string;
+  onOpen: (id: string) => void;
   onCompose?: () => void;
-  onUnreadChange?: (folder: string, delta: number) => void;
-  onThreadUnreadChange?: (id: string, unread: boolean) => void;
-  onArchive?: (folder: string, unread: boolean, direction: 1 | -1) => void;
+  onAction: (
+    threads: Thread[],
+    action: ThreadBulkAction,
+  ) => Promise<ThreadBulkActionResult>;
   onDelete: (id: string, draftId?: string) => void;
-  onMove?: (
-    folder: string,
-    destination: "inbox" | "spam" | "trash",
-    unread: boolean,
-    direction: 1 | -1,
-  ) => void;
-  onStar?: (starred: boolean, direction: 1 | -1) => void;
   onMore?: () => void;
   emptyState?: { title: string; hint: string };
   density?: DensityPreference;
@@ -668,56 +644,28 @@ export function ThreadList({
   selectedThreadIds: ReadonlySet<string>;
   keyboardActiveThreadId?: string | null;
   onSelectionChange: (selectedIds: Set<string>) => void;
-  onSelectionTargetsChange: (targets: ThreadSelectionTargets) => void;
+  onSelectionTargetsChange: (targets: ThreadSelectionTargets<Thread>) => void;
   selectionResetKey: number;
-  bulkActionRequest: ThreadBulkActionRequest | null;
-  onBulkActionComplete: (
-    id: number,
-    result: ThreadBulkActionResult,
-  ) => void;
   onSelectionDrop: (target: ThreadDropTarget) => void;
 }) {
   const { beginDrag, updateDrag, finishDrag, cancelDrag } =
     useThreadDragControls();
   const reduceMotion = Boolean(useReducedMotion());
-  const [unreadOf, setUnreadOf] = useState<Record<string, boolean>>({});
-  const [starredOf, setStarredOf] = useState<Record<string, boolean>>({});
-  const [collectionIdsOf, setCollectionIdsOf] = useState<
-    Record<string, string[]>
-  >({});
-  const [removed, setRemoved] = useState<Record<string, true>>({});
-  const [showEmptyAfterExit, setShowEmptyAfterExit] = useState(false);
-  const updating = useRef(new Set<string>());
+  // Keeps the last rows mounted while they animate out of an emptied list.
+  const [showEmpty, setShowEmpty] = useState(threads.length === 0);
+  if (showEmpty && threads.length > 0) setShowEmpty(false);
   const selectionAnchor = useRef<string | null>(null);
-  const processedBulkActionId = useRef<number | null>(null);
   const suppressOpenFor = useRef<string | null>(null);
   const dragGestureCleanup = useRef<(() => void) | null>(null);
 
-  const visible = useMemo(
-    () =>
-      threads
-        .filter((thread) => !removed[thread.id])
-        .map((thread) => ({
-          ...thread,
-          unread: thread.id in unreadOf ? unreadOf[thread.id] : thread.unread,
-          favorite:
-            thread.id in starredOf ? starredOf[thread.id] : thread.favorite,
-          collectionIds:
-            thread.id in collectionIdsOf
-              ? collectionIdsOf[thread.id]
-              : thread.collectionIds,
-        })),
-    [collectionIdsOf, removed, starredOf, threads, unreadOf],
-  );
   const selectionTargets = useMemo(
-    () => collectThreadSelectionTargets(visible),
-    [visible],
+    () => collectThreadSelectionTargets(threads),
+    [threads],
   );
   const visibleIds = selectionTargets.allIds;
   const searching = Boolean(
     query?.q?.trim() || query?.unread || query?.hasAttachment,
   );
-  const hasDepartingThreads = threads.some((thread) => removed[thread.id]);
 
   useEffect(() => {
     selectionAnchor.current = null;
@@ -732,51 +680,8 @@ export function ThreadList({
   );
 
   useEffect(() => {
-    onSelectionTargetsChange(selectionTargets);
-  }, [onSelectionTargetsChange, selectionTargets]);
-
-  const runBulkAction = useEffectEvent(
-    async (request: ThreadBulkActionRequest) => {
-      const selectedIds = new Set(request.threadIds);
-      const selectedThreads = visible.filter((thread) =>
-        selectedIds.has(thread.id),
-      );
-      const outcomes = await Promise.all(
-        selectedThreads.map((thread) => {
-          switch (request.action.type) {
-            case "unread":
-              return setThreadUnread(thread, request.action.unread);
-            case "starred":
-              return setThreadStarred(thread, request.action.starred);
-            case "archive":
-              return archiveThread(thread);
-            case "move":
-              return moveThread(thread, request.action.destination);
-            case "collection":
-              return applyThreadCollection(thread, request.action);
-          }
-        }),
-      );
-      const missing = request.threadIds.length - selectedThreads.length;
-      const failed =
-        missing + outcomes.reduce((count, outcome) => count + Number(!outcome), 0);
-      onBulkActionComplete(request.id, {
-        total: request.threadIds.length,
-        failed,
-      });
-    },
-  );
-
-  useEffect(() => {
-    if (
-      !bulkActionRequest ||
-      processedBulkActionId.current === bulkActionRequest.id
-    ) {
-      return;
-    }
-    processedBulkActionId.current = bulkActionRequest.id;
-    void runBulkAction(bulkActionRequest);
-  }, [bulkActionRequest]);
+    onSelectionTargetsChange({ ...selectionTargets, items: threads });
+  }, [onSelectionTargetsChange, selectionTargets, threads]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -811,7 +716,8 @@ export function ThreadList({
     visibleIds,
   ]);
 
-  if (visible.length === 0 && !hasDepartingThreads) {
+  // More rows are on the way when only the loaded ones were moved.
+  if (threads.length === 0 && showEmpty && !hasMore) {
     return (
       <ThreadListEmpty
         searching={searching}
@@ -831,45 +737,49 @@ export function ThreadList({
       <AnimatePresence
         initial={false}
         onExitComplete={() => {
-          if (visible.length === 0) setShowEmptyAfterExit(true);
+          if (threads.length === 0) setShowEmpty(true);
         }}
       >
-        {visible.map((thread) => (
+        {threads.map((thread) => (
           <ThreadRow
             key={thread.id}
             thread={thread}
             href={hrefForThread(thread.id)}
+            onOpen={() => onOpen(thread.id)}
             query={query?.q}
             density={density}
             messagePreview={messagePreview}
-            onRead={() => void setThreadUnread(thread, !thread.unread)}
-            onArchive={() => void archiveThread(thread)}
+            onRead={() =>
+              void onAction([thread], { type: "unread", unread: !thread.unread })
+            }
+            onArchive={() => void onAction([thread], { type: "archive" })}
             onDelete={onDelete}
-            onMove={(_id, destination) => void moveThread(thread, destination)}
-            onStar={() => void setThreadStarred(thread, !thread.favorite)}
-            canArchive={account.capabilities.includes("archive")}
-            canSpam={account.capabilities.includes("spam")}
+            onMove={(_id, destination) =>
+              void onAction([thread], { type: "move", destination })
+            }
+            onStar={() =>
+              void onAction([thread], { type: "starred", starred: !thread.favorite })
+            }
+            canArchive={
+              account.capabilities.includes("archive") && canMoveThread(thread.folder)
+            }
+            canSpam={
+              account.capabilities.includes("spam") && canMoveThread(thread.folder)
+            }
             canStar={account.capabilities.includes("star")}
-            canTrash={account.capabilities.includes("trash")}
+            canTrash={
+              account.capabilities.includes("trash") && canMoveThread(thread.folder)
+            }
             selected={selectedThreadIds.has(thread.id)}
             keyboardActive={keyboardActiveThreadId === thread.id}
             onSelect={selectThread}
-            dragEnabled={
-              selectedThreadIds.has(thread.id) && !bulkActionRequest
-            }
+            dragEnabled={selectedThreadIds.has(thread.id)}
             onDragPointerDown={(event) => prepareThreadDrag(event, thread)}
             onOpenClickCapture={(event) => suppressThreadOpen(event, thread.id)}
             reduceMotion={reduceMotion}
           />
         ))}
       </AnimatePresence>
-      {visible.length === 0 && showEmptyAfterExit ? (
-        <ThreadListEmpty
-          searching={searching}
-          emptyState={emptyState}
-          onCompose={onCompose}
-        />
-      ) : null}
       {loadingMore ? (
         <>
           <span className="sr-only" role="status">
@@ -908,18 +818,12 @@ export function ThreadList({
     onSelectionChange(result.selectedIds);
   }
 
-  function removeThreadFromList(id: string) {
-    setShowEmptyAfterExit(false);
-    setRemoved((current) => ({ ...current, [id]: true }));
-  }
-
   function prepareThreadDrag(
     event: React.PointerEvent<HTMLAnchorElement>,
     sourceThread: Thread,
   ) {
     if (
       !selectedThreadIds.has(sourceThread.id) ||
-      bulkActionRequest ||
       event.button !== 0 ||
       event.pointerType === "touch"
     ) {
@@ -952,7 +856,7 @@ export function ThreadList({
         if (distance < 6) return;
         const selectedThreads = [
           sourceThread,
-          ...visible.filter(
+          ...threads.filter(
             (thread) =>
               thread.id !== sourceThread.id &&
               selectedThreadIds.has(thread.id),
@@ -1010,167 +914,6 @@ export function ThreadList({
     event.preventDefault();
     event.stopPropagation();
     suppressOpenFor.current = null;
-  }
-
-  async function setThreadUnread(thread: Thread, nextUnread: boolean) {
-    if (thread.unread === nextUnread) return true;
-    if (updating.current.has(thread.id)) return false;
-    updating.current.add(thread.id);
-    const delta = nextUnread ? 1 : -1;
-    const hideAfterRead =
-      !nextUnread && (folder === "smart" || Boolean(query?.unread));
-
-    setUnreadOf((current) => ({ ...current, [thread.id]: nextUnread }));
-    onThreadUnreadChange?.(thread.id, nextUnread);
-    if (hideAfterRead) {
-      removeThreadFromList(thread.id);
-    }
-    onUnreadChange?.(folder, delta);
-
-    try {
-      await persistThreadUnread(account.id, thread.id, nextUnread);
-      return true;
-    } catch {
-      setUnreadOf((current) => ({ ...current, [thread.id]: thread.unread }));
-      onThreadUnreadChange?.(thread.id, thread.unread);
-      if (hideAfterRead) {
-        setRemoved((current) => {
-          const next = { ...current };
-          delete next[thread.id];
-          return next;
-        });
-      }
-      onUnreadChange?.(folder, -delta);
-      return false;
-    } finally {
-      updating.current.delete(thread.id);
-    }
-  }
-
-  async function archiveThread(thread: Thread) {
-    if (folder === "archived") return true;
-    if (updating.current.has(thread.id)) return false;
-    updating.current.add(thread.id);
-    removeThreadFromList(thread.id);
-    onArchive?.(folder, thread.unread, 1);
-
-    try {
-      await persistThreadArchive(account.id, thread.id, folder);
-      return true;
-    } catch {
-      setRemoved((current) => {
-        const next = { ...current };
-        delete next[thread.id];
-        return next;
-      });
-      onArchive?.(folder, thread.unread, -1);
-      return false;
-    } finally {
-      updating.current.delete(thread.id);
-    }
-  }
-
-  async function setThreadStarred(thread: Thread, next: boolean) {
-    const current = Boolean(thread.favorite);
-    if (current === next) return true;
-    if (updating.current.has(thread.id)) return false;
-    updating.current.add(thread.id);
-    setStarredOf((values) => ({ ...values, [thread.id]: next }));
-    if (!next && folder === "starred") {
-      removeThreadFromList(thread.id);
-    }
-    onStar?.(next, 1);
-    try {
-      await persistThreadStarred(account.id, thread.id, next);
-      return true;
-    } catch {
-      setStarredOf((values) => ({ ...values, [thread.id]: current }));
-      if (!next && folder === "starred") {
-        setRemoved((values) => {
-          const restored = { ...values };
-          delete restored[thread.id];
-          return restored;
-        });
-      }
-      onStar?.(next, -1);
-      return false;
-    } finally {
-      updating.current.delete(thread.id);
-    }
-  }
-
-  async function moveThread(
-    thread: Thread,
-    destination: "inbox" | "spam" | "trash",
-  ) {
-    if (folder === destination) return true;
-    if (updating.current.has(thread.id)) return false;
-    updating.current.add(thread.id);
-    removeThreadFromList(thread.id);
-    onMove?.(folder, destination, thread.unread, 1);
-    try {
-      await persistThreadMove(account.id, thread.id, destination, folder);
-      return true;
-    } catch {
-      setRemoved((values) => {
-        const restored = { ...values };
-        delete restored[thread.id];
-        return restored;
-      });
-      onMove?.(folder, destination, thread.unread, -1);
-      return false;
-    } finally {
-      updating.current.delete(thread.id);
-    }
-  }
-
-  async function applyThreadCollection(
-    thread: Thread,
-    action: Extract<
-      ThreadBulkActionRequest["action"],
-      { type: "collection" }
-    >,
-  ) {
-    const currentIds = thread.collectionIds ?? [];
-    const alreadySelected = currentIds.includes(action.collectionId);
-    if (alreadySelected === action.selected && !action.removeFromList) {
-      return true;
-    }
-    if (updating.current.has(thread.id)) return false;
-    updating.current.add(thread.id);
-    const nextIds = action.selected
-      ? [...new Set([...currentIds, action.collectionId])]
-      : currentIds.filter((id) => id !== action.collectionId);
-    setCollectionIdsOf((current) => ({ ...current, [thread.id]: nextIds }));
-    if (action.removeFromList) {
-      removeThreadFromList(thread.id);
-    }
-
-    try {
-      await persistThreadCollection(
-        account.id,
-        thread.id,
-        action.collectionId,
-        action.selected,
-        folder,
-      );
-      return true;
-    } catch {
-      setCollectionIdsOf((current) => ({
-        ...current,
-        [thread.id]: currentIds,
-      }));
-      if (action.removeFromList) {
-        setRemoved((current) => {
-          const next = { ...current };
-          delete next[thread.id];
-          return next;
-        });
-      }
-      return false;
-    } finally {
-      updating.current.delete(thread.id);
-    }
   }
 }
 

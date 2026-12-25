@@ -172,6 +172,7 @@ const styles = stylex.create({
   },
 });
 
+// Number shortcuts follow this order. Add folders at the end to keep them stable.
 export const mailFolders: Array<{
   id: MailFolderId;
   label: string;
@@ -181,9 +182,9 @@ export const mailFolders: Array<{
   { id: "starred", label: "Starred", icon: Icons.star },
   { id: "sent", label: "Sent", icon: Icons.sent },
   { id: "drafts", label: "Drafts", icon: Icons.drafts },
+  { id: "archived", label: "Archived", icon: Icons.archived },
   { id: "spam", label: "Spam", icon: Icons.spam },
   { id: "trash", label: "Trash", icon: Icons.trash },
-  { id: "archived", label: "Archived", icon: Icons.archived },
 ];
 
 export function mailFoldersForAccount(account: MailAccount) {

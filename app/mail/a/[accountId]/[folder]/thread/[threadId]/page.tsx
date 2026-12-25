@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
-import { MailThreadLoading } from "@/components/mail/loading-state";
 import { DraftRoute, ThreadRoute } from "@/components/shell/app-shell";
 import {
   pageSearchToParams,
@@ -19,17 +17,13 @@ type Props = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export const metadata: Metadata = { title: "Conversation" };
-
-export default function AccountThreadPage(props: Props) {
-  return (
-    <Suspense fallback={<MailThreadLoading />}>
-      <AccountThreadContent {...props} />
-    </Suspense>
-  );
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { accountId, threadId } = await params;
+  const detail = await loadThreadDetail(accountId, threadId);
+  return { title: detail?.subject || "Conversation" };
 }
 
-async function AccountThreadContent({
+export default async function AccountThreadPage({
   params,
   searchParams,
 }: Props) {

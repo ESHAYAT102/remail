@@ -1,17 +1,41 @@
+/**
+ * Tolerates spaces and comments around an address. A hosted domain that is
+ * misread looks unconnected, and mail for unconnected domains is not kept.
+ */
 export function emailDomain(value: string) {
-  const email = value.match(/<?([^<>\s]+@[^<>\s]+)>?$/)?.[1] ?? value;
-  return email.split("@").at(-1)?.toLowerCase().replace(/\.$/, "");
+  const address = value.match(/<([^<>]*@[^<>]*)>[^<>]*$/)?.[1] ?? value;
+  const domain = address.replace(/\([^()]*\)/g, "").match(/@([^\s<>@(),;:"]+)[^@]*$/)?.[1];
+  return domain?.toLowerCase().replace(/\.$/, "");
 }
 
 type Envelope = {
   type?: unknown;
-  data?: { from?: unknown; to?: unknown; received_for?: unknown };
+  data?: Recipients & { from?: unknown };
 };
+
+type Recipients = { to?: unknown; received_for?: unknown; cc?: unknown; bcc?: unknown };
 
 function strings(value: unknown) {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
+}
+
+function domainsOf(addresses: string[]) {
+  return [
+    ...new Set(
+      addresses
+        .map(emailDomain)
+        .filter((value): value is string => Boolean(value)),
+    ),
+  ];
+}
+
+/** On a shared team the visible recipients may differ from actual delivery.
+ * Older events without an envelope may only name the hosted address in Cc. */
+export function recipientDomains(data: Recipients) {
+  const envelope = strings(data.received_for);
+  return domainsOf(envelope.length ? envelope : [data.to, data.cc, data.bcc].flatMap(strings));
 }
 
 /**
@@ -27,17 +51,8 @@ export function webhookRouting(payload: string) {
   const data = envelope.data ?? {};
   const type = typeof envelope.type === "string" ? envelope.type : "";
   const inbound = type === "email.received";
-  const addresses = inbound
-    ? [...strings(data.to), ...strings(data.received_for)]
-    : typeof data.from === "string"
-      ? [data.from]
-      : [];
-  const domains = [
-    ...new Set(
-      addresses
-        .map(emailDomain)
-        .filter((value): value is string => Boolean(value)),
-    ),
-  ];
+  const domains = inbound
+    ? recipientDomains(data)
+    : domainsOf(typeof data.from === "string" ? [data.from] : []);
   return { type, inbound, domains };
 }

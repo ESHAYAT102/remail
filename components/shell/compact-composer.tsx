@@ -6,18 +6,23 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { Icons } from "@/components/ui/icons";
-import { settingsControlStyle } from "@/components/settings/settings-ui";
 import {
   RichTextComposer,
   RichTextEditor,
   RichTextToolbar,
 } from "@/components/mail/rich-text-editor";
 import { SenderField } from "@/components/mail/sender-alias-input";
-import { addRedaktFooter } from "@/lib/mail/composer-footer";
-import { isOwnAddress } from "@/lib/mail/identity";
+import { AddressField } from "@/components/mail/address-field";
+import { joinAddresses, recipientError, splitAddresses } from "@/lib/mail/addresses";
+import { attachmentError } from "@/lib/mail/attachment-limits";
+import { isSendableFrom } from "@/lib/mail/sender-aliases";
+import { useDraftAutosave } from "@/lib/mail/use-draft-autosave";
+import { editDraftFields } from "@/lib/mail/draft-saver";
+import type { ReplyMode } from "@/lib/mail/reply";
+import type { DraftStatus } from "@/lib/mail/draft-saver";
 import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
 import { useFileDrop } from "./use-file-drop";
-import type { ComposeInput, Message } from "@/lib/mail/types";
+import type { ComposeInput } from "@/lib/mail/types";
 
 const styles = stylex.create({
   card: {
@@ -69,46 +74,6 @@ const styles = stylex.create({
     fontWeight: 500,
     color: colors.textMuted,
   },
-  row: {
-    display: "flex",
-    alignItems: "center",
-    gap: space[3],
-    minHeight: 28,
-  },
-  label: {
-    flexShrink: 0,
-    minWidth: 28,
-    fontSize: fonts.captionSize,
-    lineHeight: fonts.captionLine,
-    color: colors.textMuted,
-    fontWeight: 500,
-  },
-  chips: {
-    flex: 1,
-    minWidth: 0,
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 6,
-  },
-  chip: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 4,
-    maxWidth: "100%",
-    height: 24,
-    paddingInlineStart: space[2],
-    paddingInlineEnd: 4,
-    borderRadius: radius.full,
-    backgroundColor: colors.surfaceActive,
-    color: colors.text,
-    fontSize: fonts.captionSize,
-  },
-  chipText: {
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  },
   chipRemove: {
     position: "relative",
     width: 16,
@@ -133,22 +98,6 @@ const styles = stylex.create({
       ":hover": { color: colors.text, backgroundColor: colors.surfaceHover },
     },
   },
-  field: {
-    flex: 1,
-    minWidth: 80,
-    borderWidth: 0,
-    backgroundColor: "transparent",
-    color: colors.text,
-    fontFamily: "inherit",
-    fontSize: fonts.uiSize,
-    paddingBlock: space[2],
-    paddingInline: space[3],
-    outline: "none",
-    "@media (max-width: 640px)": {
-      fontSize: "16px",
-    },
-  },
-  fieldRaised: { paddingInline: 0 },
   chevron: {
     width: 16,
     height: 16,
@@ -164,27 +113,6 @@ const styles = stylex.create({
   },
   chevronOpen: {
     transform: "rotate(180deg)",
-  },
-  message: {
-    width: "100%",
-    minHeight: 72,
-    resize: "none",
-    borderWidth: 0,
-    backgroundColor: "transparent",
-    color: colors.text,
-    fontFamily: "inherit",
-    fontSize: fonts.bodySize,
-    lineHeight: fonts.bodyLine,
-    outline: "none",
-    "@media (max-width: 640px)": {
-      fontSize: "16px",
-    },
-  },
-  placeholder: {
-    "::placeholder": {
-      color: colors.textFaint,
-      fontWeight: 450,
-    },
   },
   attachments: {
     display: "flex",
@@ -269,6 +197,17 @@ const styles = stylex.create({
     alignItems: "center",
     gap: space[2],
   },
+  note: {
+    fontSize: fonts.captionSize,
+    lineHeight: fonts.captionLine,
+    color: colors.textMuted,
+    textWrap: "pretty",
+  },
+  saveStatus: {
+    color: colors.textFaint,
+    fontSize: fonts.captionSize,
+    lineHeight: fonts.captionLine,
+  },
   error: {
     fontSize: fonts.captionSize,
     lineHeight: fonts.captionLine,
@@ -277,38 +216,6 @@ const styles = stylex.create({
     paddingBlockStart: space[2],
   },
 });
-
-function parseList(value: string) {
-  return value
-    .split(/[,;]+/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function joinList(items: string[]) {
-  return items.join(", ");
-}
-
-function takeAddresses(raw: string) {
-  const parts = raw.split(/[,;]/);
-  const committed: string[] = [];
-  let rest = "";
-  parts.forEach((part, index) => {
-    const value = part.trim();
-    const isLast = index === parts.length - 1;
-    if (!value) return;
-    if (!isLast || raw.trimEnd().match(/[,;]$/)) {
-      committed.push(value);
-      return;
-    }
-    rest = part.startsWith(" ") ? part.trimStart() : part;
-    if (part !== rest && part.endsWith(" ") && value.includes("@")) {
-      committed.push(value);
-      rest = "";
-    }
-  });
-  return { committed, rest };
-}
 
 function formatSize(value: number) {
   if (value < 1024) return `${value} B`;
@@ -330,183 +237,47 @@ function fileExt(name: string) {
   return (name.split(".").pop() ?? "file").slice(0, 4).toUpperCase();
 }
 
-function uniqueEmails(emails: string[]) {
-  const seen = new Set<string>();
-  const next: string[] = [];
-  for (const email of emails) {
-    const key = email.toLowerCase();
-    if (!email || seen.has(key)) continue;
-    seen.add(key);
-    next.push(email);
+type SendError = { field?: "from" | "to" | "cc" | "bcc"; message: string };
+
+function originalNote(attachments: number) {
+  if (attachments === 0) return "The original message is added when you send.";
+  if (attachments === 1) {
+    return "The original message and its attachment are added when you send.";
   }
-  return next;
+  return `The original message and its ${attachments} attachments are added when you send.`;
 }
 
-export function draftFromMessage(
-  mode: "reply" | "replyAll" | "forward",
-  message: Message,
-  identity: { ownEmails: readonly string[]; defaultFrom: string },
-  includeRedaktFooter = true,
-): ComposeInput {
-  const subject = message.subject;
-  const { ownEmails, defaultFrom } = identity;
-  const fromSelf = isOwnAddress(message.from.email, ownEmails);
-  const notOwn = (email: string) => !isOwnAddress(email, ownEmails);
-  if (mode === "forward") {
-    const from = message.from.name
-      ? `${message.from.name} <${message.from.email}>`
-      : message.from.email;
-    const footer = addRedaktFooter("", includeRedaktFooter);
-    const forwarded = `---------- Forwarded message ----------\nFrom: ${from}\nDate: ${message.date}\nSubject: ${subject}\n\n${message.text ?? ""}`;
-    return {
-      from: defaultFrom,
-      to: "",
-      cc: "",
-      bcc: "",
-      subject: subject.startsWith("Fwd:") ? subject : `Fwd: ${subject}`,
-      text: `${footer}\n\n${forwarded}`,
-      inReplyTo: message.id,
-      threadId: message.threadId,
-    };
-  }
-  // Replying to your own message goes back to the other recipients, and
-  // keeps sending from the identity you originally used.
-  const recipients =
-    mode === "replyAll"
-      ? uniqueEmails([
-          message.from.email,
-          ...message.to.map((address) => address.email),
-          ...(message.cc ?? []).map((address) => address.email),
-        ]).filter(notOwn)
-      : fromSelf
-        ? uniqueEmails([
-            ...message.to.map((address) => address.email),
-            ...(message.cc ?? []).map((address) => address.email),
-          ]).filter(notOwn)
-        : [message.from.email];
-  const replyFrom =
-    [...message.to, ...(message.cc ?? [])]
-      .map((address) => address.email)
-      .find((email) => isOwnAddress(email, ownEmails)) ?? defaultFrom;
-  return {
-    from: replyFrom,
-    to: joinList(recipients),
-    cc: "",
-    bcc: "",
-    subject: subject.startsWith("Re:") ? subject : `Re: ${subject}`,
-    text: addRedaktFooter("", includeRedaktFooter),
-    inReplyTo: message.id,
-    threadId: message.threadId,
-  };
-}
-
-function AddressField({
-  id,
-  label,
-  value,
-  placeholder,
-  extra,
-  errorId,
-  onChange,
-  onEdit,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  placeholder: string;
-  extra?: React.ReactNode;
-  errorId?: string;
-  onChange: (value: string) => void;
-  onEdit?: () => void;
-}) {
-  const addresses = parseList(value);
-  const [draft, setDraft] = useState("");
-
-  const commit = (raw: string) => {
-    const { committed, rest } = takeAddresses(raw.endsWith(",") ? raw : `${raw},`);
-    const next = [...addresses];
-    for (const item of committed) {
-      if (!next.includes(item)) next.push(item);
-    }
-    onChange(joinList(next));
-    setDraft(rest);
-  };
-
+export function DraftStatusText({ status }: { status: DraftStatus }) {
   return (
-    <div {...stylex.props(styles.row)}>
-      <label htmlFor={id} {...stylex.props(styles.label)}>
-        {label}
-      </label>
-      <div {...stylex.props(styles.chips, settingsControlStyle)}>
-        {addresses.map((address) => (
-          <span key={address} {...stylex.props(styles.chip)}>
-            <span {...stylex.props(styles.chipText)} title={address}>
-              {address}
-            </span>
-            <button
-              type="button"
-              {...stylex.props(styles.chipRemove)}
-              aria-label={`Remove ${address}`}
-              onClick={() => onChange(joinList(addresses.filter((item) => item !== address)))}
-            >
-              <Icons.close size={10} />
-            </button>
-          </span>
-        ))}
-        <input
-          id={id}
-          {...stylex.props(styles.field, styles.fieldRaised, styles.placeholder)}
-          name={id}
-          type="text"
-          inputMode="email"
-          autoComplete="email"
-          aria-invalid={errorId ? true : undefined}
-          aria-describedby={errorId}
-          placeholder={addresses.length === 0 ? placeholder : undefined}
-          value={draft}
-          onChange={(event) => {
-            onEdit?.();
-            const next = event.target.value;
-            if (/[,;]/.test(next)) {
-              commit(next);
-              return;
-            }
-            setDraft(next);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === "Tab") {
-              if (draft.trim()) {
-                event.preventDefault();
-                commit(draft);
-              }
-              return;
-            }
-            if (event.key === "Backspace" && !draft && addresses.length) {
-              onChange(joinList(addresses.slice(0, -1)));
-            }
-          }}
-          onBlur={() => {
-            if (draft.trim()) commit(draft);
-          }}
-        />
-      </div>
-      {extra}
-    </div>
+    <span role="status" aria-live="polite" {...stylex.props(styles.saveStatus)}>
+      {status === "saving"
+        ? "Saving…"
+        : status === "saved"
+          ? "Saved to Drafts"
+          : status === "error"
+            ? "Not saved"
+            : ""}
+    </span>
   );
 }
 
 export function CompactComposer({
+  accountId,
   mode,
   heading,
   initial,
+  original,
   sending,
   animateEntrance = true,
   onSend,
   onClose,
 }: {
-  mode: "reply" | "replyAll" | "forward";
+  accountId: string;
+  mode: ReplyMode;
   heading: string;
   initial: ComposeInput;
+  /** What a forward carries along, for its note and the size limit. */
+  original: { attachments: ReadonlyArray<{ size: number }> };
   sending: boolean;
   /** Animate only when the composer is entering from its hidden state. */
   animateEntrance?: boolean;
@@ -514,20 +285,52 @@ export function CompactComposer({
   onClose: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
   const [showCc, setShowCc] = useState(false);
-  const [draft, setDraft] = useState<ComposeInput>(initial);
-  const [files, setFiles] = useState<File[]>([]);
+  const [start, setStart] = useState(() => {
+    const { files = [], ...input } = initial;
+    return { mode, input, files };
+  });
+  const [draft, setDraft] = useState<ComposeInput>(start.input);
+  const [files, setFiles] = useState<File[]>(start.files);
   const [entered, setEntered] = useState(!animateEntrance);
-  const [sendError, setSendError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sendError, setSendError] = useState<SendError | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
 
+  if (start.mode !== mode) {
+    // Switching between Reply, Reply all and Forward keeps what was written
+    // and only changes who it goes to and what it answers.
+    const { files: startFiles } = start;
+    const next = { ...initial };
+    delete next.files;
+    setStart({ mode, input: next, files: startFiles });
+    setDraft((current) => editDraftFields(current, {
+      to:
+        current.to === start.input.to
+          ? next.to
+          : mode === "replyAll"
+            ? joinAddresses([
+                ...splitAddresses(current.to),
+                ...splitAddresses(next.to),
+              ])
+            : current.to,
+      subject: next.subject,
+      inReplyTo: next.inReplyTo,
+      threadId: next.threadId,
+      forwardOf: next.forwardOf,
+    }));
+    setSendError(null);
+  }
+
   const editDraft = (patch: Partial<ComposeInput>) => {
-    setSendError("");
-    setDraft((current) => ({ ...current, ...patch }));
+    setSendError(null);
+    setDraft((current) => editDraftFields(current, patch));
   };
 
   const editFiles = (next: (current: File[]) => File[]) => {
-    setSendError("");
+    setSendError(null);
+    setDraft((current) => ({ ...current, sendId: undefined }));
     setFiles(next);
   };
 
@@ -543,35 +346,93 @@ export function CompactComposer({
     return () => cancelAnimationFrame(frame);
   }, [animateEntrance]);
 
-  const dirty = Boolean(
-    draft.from !== initial.from ||
-      draft.to !== initial.to ||
-      draft.cc !== initial.cc ||
-      draft.bcc !== initial.bcc ||
-      draft.text !== initial.text ||
-      draft.html !== initial.html ||
-      files.length,
-  );
+  // The editor reports its own markup for untouched text, so compare words.
+  const edited =
+    draft.from !== start.input.from ||
+    draft.to !== start.input.to ||
+    (draft.cc ?? "") !== (start.input.cc ?? "") ||
+    (draft.bcc ?? "") !== (start.input.bcc ?? "") ||
+    draft.text.trim() !== start.input.text.trim() ||
+    files !== start.files;
+  // A recalled message is only on this screen until it is saved again.
+  const recalled = initial.files !== undefined;
+
+  const autosave = useDraftAutosave({
+    accountId,
+    input: draft,
+    files,
+    enabled: edited || recalled,
+    alreadySaved: false,
+  });
 
   const discard = () => {
-    if (dirty) setDiscardOpen(true);
+    if (edited || recalled || autosave.hasDraft) setDiscardOpen(true);
     else onClose();
   };
 
-  const submit = async () => {
-    const pending = (
-      document.getElementById("reply-to") as HTMLInputElement | null
-    )?.value.trim();
-    const to = pending ? [draft.to, pending].filter(Boolean).join(", ") : draft.to;
-    const error = await onSend({ ...draft, to }, files);
-    if (error) {
-      setSendError(error);
-      const field = document.getElementById("reply-to");
-      if (field) field.focus();
+  const discardDraft = async () => {
+    try {
+      await autosave.discard();
+    } catch (error) {
+      setSendError({
+        message:
+          error instanceof Error ? error.message : "Unable to discard this draft.",
+      });
       return;
     }
     onClose();
   };
+
+  const fail = (error: SendError) => {
+    setSendError(error);
+    if (error.field) document.getElementById(`reply-${error.field}`)?.focus();
+  };
+
+  const submit = async () => {
+    if (submitting.current) return;
+    const pending = (
+      document.getElementById("reply-to") as HTMLInputElement | null
+    )?.value;
+    const to = joinAddresses([
+      ...splitAddresses(draft.to),
+      ...splitAddresses(pending),
+    ]);
+    const input = pending?.trim() ? editDraftFields(draft, { to }) : { ...draft, to };
+    if (input.from !== undefined && !isSendableFrom(input.from)) {
+      fail({ field: "from", message: "Enter a valid sender address." });
+      return;
+    }
+    const recipients = recipientError(input);
+    if (recipients) {
+      fail(recipients);
+      return;
+    }
+    const included = input.forwardOf
+      ? original.attachments.reduce((sum, file) => sum + file.size, 0)
+      : 0;
+    const attachments = attachmentError(files, included);
+    if (attachments) {
+      fail({ message: attachments });
+      return;
+    }
+
+    submitting.current = true;
+    setBusy(true);
+    const draftId = await autosave.finish();
+    const error = await onSend({ ...input, draftId }, files);
+    submitting.current = false;
+    setBusy(false);
+    if (error) {
+      autosave.reopen();
+      fail({ message: error });
+      return;
+    }
+    onClose();
+  };
+
+  const errorIdFor = (field: SendError["field"]) =>
+    sendError?.field === field ? "reply-send-error" : undefined;
+  const ccVisible = showCc || Boolean(draft.cc) || Boolean(draft.bcc);
 
   return (
     <div
@@ -589,7 +450,7 @@ export function CompactComposer({
         description="This draft and its attachments will be permanently deleted."
         confirmLabel="Discard draft"
         onOpenChange={setDiscardOpen}
-        onConfirm={onClose}
+        onConfirm={discardDraft}
       />
       <div {...stylex.props(styles.heading)}>{heading}</div>
       {draft.from !== undefined ? (
@@ -604,45 +465,55 @@ export function CompactComposer({
       <AddressField
         id="reply-to"
         label="To"
+        compact
         value={draft.to}
-        placeholder="recipient@example.com"
-        errorId={sendError ? "reply-send-error" : undefined}
+        placeholder="name@example.com"
+        errorId={errorIdFor("to")}
         onChange={(to) => editDraft({ to })}
-        onEdit={() => setSendError("")}
+        onEdit={() => setSendError(null)}
         extra={
-          <IconButton
-            type="button"
-            aria-label={showCc ? "Hide Cc and Bcc" : "Show Cc and Bcc"}
-            aria-expanded={showCc}
-            onClick={() => setShowCc((value) => !value)}
-          >
-            <span {...stylex.props(styles.chevron, showCc && styles.chevronOpen)}>
-              <Icons.chevronDown size={13} />
-            </span>
-          </IconButton>
+          // Filled-in Cc and Bcc fields stay in view, so there is no hiding them.
+          draft.cc || draft.bcc ? undefined : (
+            <IconButton
+              type="button"
+              aria-label={showCc ? "Hide Cc and Bcc" : "Show Cc and Bcc"}
+              aria-expanded={showCc}
+              onClick={() => setShowCc((value) => !value)}
+            >
+              <span {...stylex.props(styles.chevron, showCc && styles.chevronOpen)}>
+                <Icons.chevronDown size={13} />
+              </span>
+            </IconButton>
+          )
         }
       />
-      {showCc ? (
+      {ccVisible ? (
         <>
           <AddressField
             id="reply-cc"
             label="Cc"
+            compact
             value={draft.cc ?? ""}
-            placeholder="cc@example.com"
+            placeholder="name@example.com"
+            errorId={errorIdFor("cc")}
             onChange={(cc) => editDraft({ cc })}
+            onEdit={() => setSendError(null)}
           />
           <AddressField
             id="reply-bcc"
             label="Bcc"
+            compact
             value={draft.bcc ?? ""}
-            placeholder="bcc@example.com"
+            placeholder="name@example.com"
+            errorId={errorIdFor("bcc")}
             onChange={(bcc) => editDraft({ bcc })}
+            onEdit={() => setSendError(null)}
           />
         </>
       ) : null}
       <RichTextComposer
-        initialText={initial.text}
-        initialHtml={initial.html}
+        initialText={start.input.text}
+        initialHtml={start.input.html}
         onChange={(value) => editDraft(value)}
       >
         <RichTextEditor
@@ -653,6 +524,11 @@ export function CompactComposer({
           onEscape={discard}
           onSubmit={() => void submit()}
         />
+        {draft.forwardOf ? (
+          <p {...stylex.props(styles.note)}>
+            {originalNote(original.attachments.length)}
+          </p>
+        ) : null}
         {files.length ? (
           <div {...stylex.props(styles.attachments)}>
             {files.map((file, index) => (
@@ -685,7 +561,7 @@ export function CompactComposer({
         ) : null}
         {sendError ? (
           <div id="reply-send-error" role="alert" {...stylex.props(styles.error)}>
-            {sendError}
+            {sendError.message}
           </div>
         ) : null}
         <div {...stylex.props(styles.foot)}>
@@ -709,6 +585,7 @@ export function CompactComposer({
               <Icons.paperclip size={16} />
             </IconButton>
             <RichTextToolbar />
+            <DraftStatusText status={autosave.status} />
           </div>
           <div {...stylex.props(styles.actions)}>
             <Button type="button" variant="ghost" onClick={discard}>
@@ -717,10 +594,10 @@ export function CompactComposer({
             <Button
               type="button"
               variant="soft"
-              disabled={sending}
+              disabled={sending || busy}
               onClick={() => void submit()}
             >
-              {sending ? "Sending" : "Send"}
+              {sending || busy ? "Sending" : "Send"}
             </Button>
           </div>
         </div>

@@ -21,6 +21,16 @@ export function isValidSenderAlias(value: unknown): value is string {
   );
 }
 
+/** Whether a full From address has a usable name before the domain. */
+export function isSendableFrom(address: string) {
+  const separator = address.lastIndexOf("@");
+  return (
+    separator > 0 &&
+    separator < address.length - 1 &&
+    isValidSenderAlias(normalizeSenderAlias(address.slice(0, separator)))
+  );
+}
+
 function fuzzyScore(candidate: string, query: string) {
   if (!query) return 4;
   if (candidate === query) return 0;

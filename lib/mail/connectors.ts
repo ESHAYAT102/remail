@@ -20,6 +20,8 @@ const definitions: Record<MailConnectorId, MailConnectorDefinition> = {
       "drafts",
       "markUnread",
       "archive",
+      "spam",
+      "trash",
       "attachments",
       "collections",
       "sort",

@@ -1,15 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Button } from "@/components/ui/button";
 import { Icons } from "@/components/ui/icons";
-import { CompactComposer, draftFromMessage } from "@/components/shell/compact-composer";
-import { isOwnAddress } from "@/lib/mail/identity";
+import { useMailShell } from "@/components/shell/app-shell";
+import { CompactComposer } from "@/components/shell/compact-composer";
+import { isOwnAddress, ownAddressList } from "@/lib/mail/identity";
+import { draftFromMessage, type ReplyMode } from "@/lib/mail/reply";
 import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
 import { formatDay } from "@/lib/format";
 import { messageSpacing } from "@/lib/mail/message-grouping";
-import type { ComposeInput, ThreadDetail } from "@/lib/mail/types";
+import type { ComposeInput, Message, ThreadDetail } from "@/lib/mail/types";
 import { MessageCard } from "./message-card";
 import { PendingSendCard } from "./pending-send";
 import type { PendingSend } from "@/lib/mail/use-pending-send";
@@ -87,7 +89,7 @@ const styles = stylex.create({
   },
 });
 
-export type ReplyMode = "reply" | "replyAll" | "forward";
+export type { ReplyMode };
 
 const actionLabel: Record<ReplyMode, string> = {
   reply: "Reply",
@@ -99,7 +101,7 @@ export function ThreadView({
   accountId,
   detail,
   userEmail,
-  ownEmails,
+  ownEmails: knownEmails,
   senderEmail,
   userName,
   sending,
@@ -136,13 +138,31 @@ export function ThreadView({
   includeRedaktFooter: boolean;
   theme: ThemePreference;
 }) {
+  const { domain } = useMailShell();
   const last = detail.messages[detail.messages.length - 1];
+  const ownEmails = useMemo(
+    () => ownAddressList(...knownEmails, senderEmail),
+    [knownEmails, senderEmail],
+  );
+  // Mail for a verified domain is delivered here, whatever the local part.
+  const ownDomains = domain?.status === "ok" ? [domain.name] : [];
+  // The composer answers the message it was opened on, even after newer mail
+  // joins the conversation.
+  const [target, setTarget] = useState<{ threadId: string; message: Message } | null>(null);
+  if (!mode && target) setTarget(null);
+  if (mode && last && target?.threadId !== detail.id) {
+    setTarget({ threadId: detail.id, message: last });
+  }
+  const answering =
+    target?.threadId === detail.id ? target.message : last;
   const rootRef = useRef<HTMLDivElement>(null);
   const replyRef = useRef<HTMLDivElement>(null);
   const messageIds = useMemo(
     () => new Set(detail.messages.map((message) => message.id)),
     [detail.messages],
   );
+  const recalledReply =
+    recalled?.inReplyTo && messageIds.has(recalled.inReplyTo) ? recalled : null;
   const threadPending = useMemo(
     () =>
       pending.filter((item) =>
@@ -270,7 +290,11 @@ export function ThreadView({
             <MessageCard
               accountId={accountId}
               message={message}
-              ownEmails={ownEmails}
+              ownEmails={
+                message.sentByUser
+                  ? ownAddressList(...ownEmails, message.from.email)
+                  : ownEmails
+              }
               loadRemoteImages={loadRemoteImages}
               theme={theme}
             />
@@ -347,20 +371,20 @@ export function ThreadView({
               Forward
             </Button>
           </div>
-          {mode ? (
+          {mode && answering ? (
             <CompactComposer
-              key={`${mode}-${last.id}-${recalled ? "recalled" : "new"}`}
+              key={`${answering.id}-${recalledReply ? "recalled" : "new"}`}
+              accountId={accountId}
               mode={mode}
               heading={actionLabel[mode]}
+              original={answering}
               initial={
-                recalled
-                  ? recalled.from
-                    ? recalled
-                    : { ...recalled, from: senderEmail }
+                recalledReply
+                  ? { ...recalledReply, from: recalledReply.from ?? senderEmail }
                   : draftFromMessage(
                       mode,
-                      last,
-                      { ownEmails, defaultFrom: senderEmail },
+                      answering,
+                      { ownEmails, ownDomains, defaultFrom: senderEmail },
                       includeRedaktFooter,
                     )
               }

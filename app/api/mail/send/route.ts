@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { consumeComposeAttachments } from "@/lib/data/compose-attachments";
 import { composeFromRequest } from "@/lib/mail/compose";
-import { MailError } from "@/lib/mail/errors";
+import { MailError, UncertainSendError } from "@/lib/mail/errors";
 import { getMailProvider } from "@/lib/mail/get-provider";
+import { describeError } from "@/lib/log-error";
 import { getSessionUser } from "@/lib/session";
 
 export async function POST(request: Request) {
@@ -22,12 +23,16 @@ export async function POST(request: Request) {
     const result = await provider.send(input);
     return NextResponse.json(result);
   } catch (error) {
+    if (error instanceof UncertainSendError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     if (error instanceof MailError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
-    console.error("mail/send", error);
-    const message =
-      error instanceof Error ? error.message : "Unable to send. Check the address and try again.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    console.error("mail/send", describeError(error));
+    return NextResponse.json(
+      { error: "Unable to send. Check your connection and try again." },
+      { status: 500 },
+    );
   }
 }

@@ -1,6 +1,5 @@
 import "server-only";
 
-import { cacheLife, cacheTag } from "next/cache";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import {
@@ -10,7 +9,6 @@ import {
 import { getSessionUser } from "@/lib/session";
 import { listMailAccounts, resolveMailAccount } from "./accounts";
 import { getDomainProvider, getMailProvider } from "./get-provider";
-import { mailAccountCacheTag } from "./cache";
 import { PAGE_SIZE } from "./list-query";
 import { threadQueryFromSearch } from "./query-params";
 import type { MailViewId } from "./routes";
@@ -38,13 +36,10 @@ export const loadFolderPage = cache(
   },
 );
 
-export async function loadThreadDetail(accountId: string, threadId: string) {
-  "use cache: private";
-  cacheLife({ stale: 30 });
-  cacheTag(mailAccountCacheTag(accountId));
+export const loadThreadDetail = cache(async (accountId: string, threadId: string) => {
   const provider = await loadMailProvider(accountId);
   return provider.getThread(threadId);
-}
+});
 
 export const loadDomains = cache(async () => {
   const user = await requireSessionUser();

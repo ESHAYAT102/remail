@@ -1,7 +1,10 @@
 "use client";
 
 import * as stylex from "@stylexjs/stylex";
+import { useEffect, useRef } from "react";
 import { colors, elevation, radius, space } from "@/theme/tokens.stylex";
+import { IconButton } from "@/components/ui/icon-button";
+import { Icons } from "@/components/ui/icons";
 
 const breathe = stylex.keyframes({
   "0%, 100%": { opacity: 0.48 },
@@ -328,12 +331,29 @@ function FolderHeaderSkeleton() {
   );
 }
 
-function PaneHeaderSkeleton({ threadTools = false }: { threadTools?: boolean }) {
+function PaneHeaderSkeleton({
+  threadTools = false,
+  onBack,
+}: {
+  threadTools?: boolean;
+  onBack?: () => void;
+}) {
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) {
+      back.current?.focus({ preventScroll: true });
+    }
+  }, []);
   return (
     <div {...stylex.props(styles.header)}>
-      <span {...stylex.props(styles.bone, styles.headerTitle)} />
+      {onBack ? (
+        <IconButton ref={back} aria-label="Back to messages" onClick={onBack}>
+          <Icons.close size={16} />
+        </IconButton>
+      ) : null}
+      <span aria-hidden="true" {...stylex.props(styles.bone, styles.headerTitle)} />
       {threadTools ? (
-        <div {...stylex.props(styles.threadToolbar)}>
+        <div aria-hidden="true" {...stylex.props(styles.threadToolbar)}>
           <span {...stylex.props(styles.bone, styles.threadAction)} />
           <span
             {...stylex.props(
@@ -430,13 +450,11 @@ function MessageSkeleton({
   );
 }
 
-export function MailThreadLoading() {
+export function MailThreadLoading({ onBack }: { onBack?: () => void }) {
   return (
     <div aria-busy="true" {...stylex.props(styles.route)}>
       <LoadingStatus>Loading conversation</LoadingStatus>
-      <div aria-hidden="true">
-        <PaneHeaderSkeleton threadTools />
-      </div>
+      <PaneHeaderSkeleton threadTools onBack={onBack} />
       <div {...stylex.props(styles.reader)}>
         <div aria-hidden="true" {...stylex.props(styles.thread)}>
           <MessageSkeleton />

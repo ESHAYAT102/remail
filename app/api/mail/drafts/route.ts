@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { describeError } from "@/lib/log-error";
+import { consumeComposeAttachments } from "@/lib/data/compose-attachments";
 import { composeFromRequest } from "@/lib/mail/compose";
 import { hasMailCapability } from "@/lib/mail/connectors";
 import { MailError } from "@/lib/mail/errors";
@@ -18,16 +20,20 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    const { input } = await composeFromRequest(request, {
+    const { input, attachmentUploadIds } = await composeFromRequest(request, {
       requireRecipients: false,
+      acceptUploads: true,
     });
+    if (attachmentUploadIds.length) {
+      input.attachments = await consumeComposeAttachments(user, provider.account.id, attachmentUploadIds);
+    }
     const result = await provider.saveDraft({ ...input, id: input.draftId });
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof MailError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
-    console.error("mail/drafts", error);
+    console.error("mail/drafts", describeError(error));
     return NextResponse.json(
       { error: "Unable to save this draft. Try again." },
       { status: 400 },

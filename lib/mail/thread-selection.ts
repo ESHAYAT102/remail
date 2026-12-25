@@ -11,11 +11,11 @@ export type ThreadSelectionCandidate = {
   collectionIds?: string[];
 };
 
-export type ThreadSelectionTargets = {
+export type ThreadSelectionTargets<T extends ThreadSelectionCandidate = ThreadSelectionCandidate> = {
   allIds: string[];
   unreadIds: string[];
   starredIds: string[];
-  items: ThreadSelectionCandidate[];
+  items: T[];
 };
 
 export type ThreadBulkAction =
@@ -30,20 +30,14 @@ export type ThreadBulkAction =
       removeFromList: boolean;
     };
 
-export type ThreadBulkActionRequest = {
-  id: number;
-  threadIds: string[];
-  action: ThreadBulkAction;
-};
-
 export type ThreadBulkActionResult = {
   total: number;
   failed: number;
 };
 
-export function collectThreadSelectionTargets(
-  threads: readonly ThreadSelectionCandidate[],
-): ThreadSelectionTargets {
+export function collectThreadSelectionTargets<T extends ThreadSelectionCandidate>(
+  threads: readonly T[],
+): ThreadSelectionTargets<T> {
   const allIds: string[] = [];
   const unreadIds: string[] = [];
   const starredIds: string[] = [];

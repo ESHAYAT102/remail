@@ -1,16 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useMemo, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { Icons } from "@/components/ui/icons";
 import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
 import { bytes, formatTime, formatWhen } from "@/lib/format";
 import { isOwnAddress } from "@/lib/mail/identity";
+import { isShownInBody } from "@/lib/mail/inline-images";
+import { findVerificationCode } from "@/lib/mail/verification-code";
 import type { Address, Attachment, Message } from "@/lib/mail/types";
 import type { ThemePreference } from "@/lib/preferences";
 import { MessageBody } from "./message-body";
 import { AttachmentPreview } from "./attachment-preview";
+import { CopyCodeButton } from "./copy-code-button";
 
 /** How far the attachment tray tucks under the card's bottom corners. */
 const radiusOverlap = 20;
@@ -76,6 +81,49 @@ const styles = stylex.create({
     lineHeight: fonts.captionLine,
     color: colors.textFaint,
     fontVariantNumeric: "tabular-nums",
+  },
+  toggle: {
+    "@media (hover: none)": { minWidth: 44, minHeight: 44 },
+  },
+  expanded: { transform: "rotate(180deg)" },
+  details: {
+    display: "grid",
+    gridTemplateColumns: "max-content minmax(0, 1fr)",
+    columnGap: space[3],
+    rowGap: space[2],
+    margin: 0,
+    padding: space[3],
+    backgroundColor: colors.shell,
+    borderRadius: radius.xl,
+    fontSize: fonts.bodySize,
+    lineHeight: fonts.bodyLine,
+    color: colors.text,
+    overflowWrap: "anywhere",
+  },
+  term: {
+    color: colors.textMuted,
+    fontWeight: 500,
+  },
+  value: { margin: 0 },
+  options: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: space[1],
+    marginBlockEnd: space[3],
+    fontSize: fonts.uiSize,
+    lineHeight: fonts.uiLine,
+  },
+  destination: {
+    display: "block",
+    maxWidth: "100%",
+    minHeight: 24,
+    overflowWrap: "anywhere",
+    color: colors.accentText,
+    textDecorationLine: "underline",
+    textUnderlinePosition: "from-font",
+    textDecorationThickness: "from-font",
+    "@media (hover: none)": { minHeight: 44 },
   },
   body: {
     minWidth: 0,
@@ -151,6 +199,7 @@ type MessageCardFrameProps = {
   senderTitle: string;
   audience?: string | null;
   date: string;
+  details?: React.ReactNode;
   children: React.ReactNode;
   after?: React.ReactNode;
   busy?: boolean;
@@ -164,10 +213,13 @@ export function MessageCardFrame({
   senderTitle,
   audience,
   date,
+  details,
   children,
   after,
   busy,
 }: MessageCardFrameProps) {
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
   return (
     <article {...stylex.props(styles.stack)} aria-labelledby={senderId} aria-busy={busy}>
       <div {...stylex.props(styles.card)}>
@@ -182,7 +234,21 @@ export function MessageCardFrame({
           <time dateTime={date} title={formatWhen(date)} {...stylex.props(styles.when)}>
             {formatTime(date)}
           </time>
+          {details ? (
+            <IconButton
+              type="button"
+              aria-label={`Message details for ${senderTitle}`}
+              title={expanded ? "Hide message details" : "Show message details"}
+              aria-expanded={expanded}
+              aria-controls={detailsId}
+              onClick={() => setExpanded(!expanded)}
+              {...stylex.props(styles.toggle)}
+            >
+              <Icons.chevronDown size={16} {...stylex.props(expanded && styles.expanded)} />
+            </IconButton>
+          ) : null}
         </header>
+        {details ? <div id={detailsId} hidden={!expanded}>{expanded && details}</div> : null}
         <div {...stylex.props(styles.body)}>{children}</div>
       </div>
       {after}
@@ -193,6 +259,78 @@ export function MessageCardFrame({
 function label(address: Address, ownEmails: readonly string[]) {
   if (isOwnAddress(address.email, ownEmails)) return "me";
   return address.name || address.email;
+}
+
+function AddressRow({ title, addresses }: { title: string; addresses?: Address[] }) {
+  if (!addresses?.length) return null;
+  return (
+    <>
+      <dt {...stylex.props(styles.term)}>{title}</dt>
+      <dd {...stylex.props(styles.value)}>
+        {addresses.map(({ name, email }, index) => (
+          <div key={index}>
+            {name && name !== email ? <><bdi>{name}</bdi>{" "}</> : null}
+            <bdi dir="ltr">{email}</bdi>
+          </div>
+        ))}
+      </dd>
+    </>
+  );
+}
+
+function MessageDetails({ message }: { message: Message }) {
+  return (
+    <dl {...stylex.props(styles.details)}>
+      <AddressRow title="From" addresses={[message.from]} />
+      <AddressRow title="Reply-to" addresses={message.replyTo} />
+      <AddressRow title="To" addresses={message.to} />
+      <AddressRow title="Cc" addresses={message.cc} />
+      <AddressRow title="Bcc" addresses={message.bcc} />
+      <dt {...stylex.props(styles.term)}>Date</dt>
+      <dd {...stylex.props(styles.value)}>
+        <time dateTime={message.date}>
+          {new Date(message.date).toLocaleString("en-US", {
+            dateStyle: "long",
+            timeStyle: "long",
+          })}
+        </time>
+      </dd>
+      <dt {...stylex.props(styles.term)}>Subject</dt>
+      <dd {...stylex.props(styles.value)}><bdi>{message.subject || "(no subject)"}</bdi></dd>
+    </dl>
+  );
+}
+
+function Unsubscribe({ url, mailto }: NonNullable<Message["unsubscribe"]>) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  return (
+    <div {...stylex.props(styles.options)}>
+      <Button
+        type="button"
+        variant="ghost"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded(!expanded)}
+        {...stylex.props(styles.toggle)}
+      >
+        Unsubscribe
+        <Icons.chevronDown size={14} {...stylex.props(expanded && styles.expanded)} />
+      </Button>
+      <div id={id} hidden={!expanded}>
+        {expanded && url ? (
+          <a href={url} target="_blank" rel="noopener noreferrer" {...stylex.props(styles.destination)}>
+            Open unsubscribe page at <bdi dir="ltr">{new URL(url).host}</bdi>
+          </a>
+        ) : null}
+        {expanded && mailto ? (
+          <a href={mailto} rel="noreferrer" {...stylex.props(styles.destination)}>
+            Draft unsubscribe email to <bdi dir="ltr">{mailto.slice(7).split("?")[0]}</bdi>
+          </a>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 /** "to me", "to me and Mira Chen", "to Mira Chen and 2 others". */
@@ -219,10 +357,16 @@ export function MessageCard({
   theme: ThemePreference;
 }) {
   const sender = message.from.name || message.from.email;
-  const isMe = isOwnAddress(message.from.email, ownEmails);
-  const files = message.attachments.filter((file) => !file.inline);
+  const isMe = message.sentByUser ?? isOwnAddress(message.from.email, ownEmails);
+  const files = message.attachments.filter(
+    (file) => !file.inline || !isShownInBody(file, message.html),
+  );
   const to = audience(message, ownEmails);
   const senderId = `msg-from-${message.id}`;
+  const code = useMemo(
+    () => (isMe ? null : findVerificationCode(message.subject, message.text)),
+    [isMe, message.subject, message.text],
+  );
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
 
   return (
@@ -234,6 +378,7 @@ export function MessageCard({
         senderTitle={message.from.email}
         audience={to}
         date={message.date}
+        details={<MessageDetails message={message} />}
         after={
           files.length > 0 ? (
             <div {...stylex.props(styles.tray)}>
@@ -253,10 +398,15 @@ export function MessageCard({
           ) : null
         }
       >
+        {!message.sentByUser && message.unsubscribe ? (
+          <Unsubscribe {...message.unsubscribe} />
+        ) : null}
+        {code ? <CopyCodeButton key={code} code={code} /> : null}
         <MessageBody
           html={message.html}
           text={message.text}
           attachments={message.attachments}
+          accountId={accountId}
           label={`Message from ${sender}`}
           labelledBy={senderId}
           loadRemoteImages={loadRemoteImages}

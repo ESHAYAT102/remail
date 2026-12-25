@@ -1,10 +1,11 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type {
   DomainSetup,
   MailCollection,
   MailViewId,
+  Message,
   ThreadDetail,
 } from "@/lib/mail/types";
 import {
@@ -21,12 +22,20 @@ export type DemoAccount = {
   mailboxSecret: string;
 };
 
+type ThreadChanges = {
+  unread?: boolean;
+  favorite?: boolean;
+  replies?: Message[];
+  deletedDraft?: boolean;
+};
+
 type DemoFile = {
   users: DemoAccount[];
   domains: Record<string, DomainSetup[]>;
   sent: Record<string, ThreadDetail[]>;
   collections: Record<string, MailCollection[]>;
   threadFolders: Record<string, Record<string, MailViewId>>;
+  threadChanges: Record<string, Record<string, ThreadChanges>>;
   preferences: Record<string, UserPreferences>;
 };
 
@@ -61,6 +70,7 @@ function emptyStore(): DemoFile {
     sent: {},
     collections: {},
     threadFolders: {},
+    threadChanges: {},
     preferences: {},
   };
 }
@@ -82,19 +92,24 @@ function load(): DemoFile {
     slot.data.preferences ??= {};
     slot.data.collections ??= {};
     slot.data.threadFolders ??= {};
+    slot.data.threadChanges ??= {};
     return slot.data;
   }
   try {
     const parsed = JSON.parse(readFileSync(FILE, "utf8")) as DemoFile;
     slot.data = {
+      ...parsed,
       users: parsed.users ?? [],
       domains: parsed.domains ?? {},
       sent: parsed.sent ?? {},
       collections: parsed.collections ?? {},
       threadFolders: parsed.threadFolders ?? {},
+      threadChanges: parsed.threadChanges ?? {},
       preferences: parsed.preferences ?? {},
     };
-  } catch {
+  } catch (error) {
+    // Never replace an unreadable or malformed mailbox with an empty one.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     slot.data = emptyStore();
   }
   seed(slot.data);
@@ -106,7 +121,9 @@ function load(): DemoFile {
 function persist() {
   const data = load();
   mkdirSync(path.dirname(FILE), { recursive: true });
-  writeFileSync(FILE, JSON.stringify(data, null, 2));
+  const temp = `${FILE}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(data, null, 2), { mode: 0o600 });
+  renameSync(temp, FILE);
 }
 
 export function findDemoUser(id: string) {
@@ -182,6 +199,7 @@ export function deleteDemoUser(id: string, password: string) {
   delete data.sent[id];
   delete data.collections[id];
   delete data.threadFolders[id];
+  delete data.threadChanges[id];
   delete data.preferences[id];
   persist();
   return true;
@@ -220,23 +238,54 @@ export function listDemoSent(userId: string) {
   return load().sent[userId] ?? [];
 }
 
-export function saveDemoSent(userId: string, thread: ThreadDetail) {
+export function saveDemoSent(userId: string, thread: ThreadDetail, draftId?: string) {
   const data = load();
+  if (draftId) removeDraft(data, userId, draftId);
   const current = data.sent[userId] ?? [];
   data.sent[userId] = [thread, ...current.filter((item) => item.id !== thread.id)];
   persist();
   return thread;
 }
 
-export function deleteDemoSent(userId: string, threadId: string) {
-  const data = load();
-  const current = data.sent[userId] ?? [];
-  const next = current.filter(
-    (item) => item.id !== threadId && item.draftId !== threadId,
-  );
-  data.sent[userId] = next;
+export function listDemoThreadChanges(userId: string) {
+  return load().threadChanges[userId] ?? {};
+}
+
+function changesFor(data: DemoFile, userId: string, threadId: string) {
+  const changes = (data.threadChanges[userId] ??= {});
+  return (changes[threadId] ??= {});
+}
+
+export function saveDemoThreadFlags(
+  userId: string,
+  threadId: string,
+  flags: Pick<ThreadChanges, "unread" | "favorite">,
+) {
+  Object.assign(changesFor(load(), userId, threadId), flags);
   persist();
-  return next.length !== current.length;
+}
+
+export function saveDemoReply(userId: string, reply: Message, draftId?: string) {
+  const data = load();
+  const changes = changesFor(data, userId, reply.threadId);
+  (changes.replies ??= []).push(reply);
+  changes.unread = false;
+  (data.threadFolders[userId] ??= {})[reply.threadId] = "sent";
+  if (draftId) removeDraft(data, userId, draftId);
+  persist();
+}
+
+function removeDraft(data: DemoFile, userId: string, id: string) {
+  data.sent[userId] = (data.sent[userId] ?? []).filter(
+    (item) => item.folder !== "drafts" || item.id !== id,
+  );
+  // Also suppress the original if this was one of the catalog drafts.
+  changesFor(data, userId, id).deletedDraft = true;
+}
+
+export function deleteDemoDraft(userId: string, id: string) {
+  removeDraft(load(), userId, id);
+  persist();
 }
 
 export function listDemoCollections(userId: string) {

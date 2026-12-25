@@ -10,6 +10,7 @@ import {
   requireSessionUser,
 } from "@/lib/mail/server";
 import { AppShell } from "./app-shell";
+import { NewMailAwareness } from "./new-mail-awareness";
 
 export async function MailAccountShell({
   accountId,
@@ -35,16 +36,23 @@ export async function MailAccountShell({
   const demoMode = isDemoMode();
 
   return (
-    <AppShell
-      user={user}
-      account={account}
-      initialDomain={initialDomain}
-      folderCounts={folderCounts}
-      collections={collections}
-      initialPreferences={preferences}
-      demoMode={demoMode}
-    >
-      {children}
-    </AppShell>
+    <>
+      <NewMailAwareness
+        userId={user.id}
+        accountId={account.id}
+        folderCounts={folderCounts}
+      />
+      <AppShell
+        user={user}
+        account={account}
+        initialDomain={initialDomain}
+        folderCounts={folderCounts}
+        collections={collections}
+        initialPreferences={preferences}
+        demoMode={demoMode}
+      >
+        {children}
+      </AppShell>
+    </>
   );
 }

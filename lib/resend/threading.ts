@@ -10,7 +10,8 @@ type ThreadCandidate = {
   replyTo: unknown;
 };
 
-function header(headers: Record<string, unknown> | null | undefined, name: string) {
+/** Header names are case-insensitive, and providers differ in how they store them. */
+export function header(headers: Record<string, unknown> | null | undefined, name: string) {
   const key = Object.keys(headers ?? {}).find(
     (candidate) => candidate.toLowerCase() === name.toLowerCase(),
   );
@@ -50,29 +51,36 @@ function addressEmails(value: unknown) {
 }
 
 /**
- * Resend's send response does not expose the final SMTP Message-ID. For an
- * incoming `Re:` without a resolvable reference, use the latest conversation
- * with the same subject only when the sender was already a participant.
+ * Conversations, latest first, that a `Re:` from this sender could belong to:
+ * the subject matches and the sender was already a participant.
+ */
+export function matchingReplyThreads(
+  subject: string,
+  sender: string,
+  candidates: readonly ThreadCandidate[],
+) {
+  if (!/^\s*re\s*:/i.test(subject)) return [];
+  const wantedSubject = normalizedThreadSubject(subject);
+  const wantedSender = sender.trim().toLowerCase();
+  const matches = candidates.filter((candidate) => {
+    if (normalizedThreadSubject(candidate.subject) !== wantedSubject) return false;
+    return [candidate.from, candidate.to, candidate.cc, candidate.bcc, candidate.replyTo]
+      .flatMap(addressEmails)
+      .includes(wantedSender);
+  });
+  return [...new Set(matches.map((candidate) => candidate.threadId))];
+}
+
+/**
+ * For a reply without a resolvable reference. When several conversations match,
+ * none is chosen: a separate conversation is easier to notice than a reply filed
+ * under the wrong one.
  */
 export function fallbackReplyThread(
   subject: string,
   sender: string,
   candidates: readonly ThreadCandidate[],
 ) {
-  if (!/^\s*re\s*:/i.test(subject)) return null;
-  const wantedSubject = normalizedThreadSubject(subject);
-  const wantedSender = sender.trim().toLowerCase();
-  return (
-    candidates.find((candidate) => {
-      if (normalizedThreadSubject(candidate.subject) !== wantedSubject) return false;
-      const participants = [
-        ...addressEmails(candidate.from),
-        ...addressEmails(candidate.to),
-        ...addressEmails(candidate.cc),
-        ...addressEmails(candidate.bcc),
-        ...addressEmails(candidate.replyTo),
-      ];
-      return participants.includes(wantedSender);
-    })?.threadId ?? null
-  );
+  const threads = matchingReplyThreads(subject, sender, candidates);
+  return threads.length === 1 ? threads[0] : null;
 }

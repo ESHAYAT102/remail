@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
-import { MailFolderLoading } from "@/components/mail/loading-state";
 import { FolderRoute } from "@/components/shell/app-shell";
 import {
   pageSearchToParams,
@@ -31,15 +29,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: folderTitle(folder, collections) };
 }
 
-export default function AccountFolderPage(props: Props) {
-  return (
-    <Suspense fallback={<MailFolderLoading />}>
-      <AccountFolderContent {...props} />
-    </Suspense>
-  );
-}
-
-async function AccountFolderContent({
+export default async function AccountFolderPage({
   params,
   searchParams,
 }: Props) {

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { getMailboxMetadata } from "@/lib/data/accounts";
 import type { SessionUser } from "@/lib/session";
 import { getMailConnectorDefinition } from "./connectors";
@@ -25,10 +26,11 @@ export function createHostedMailAccount(
   };
 }
 
-export async function listMailAccounts(user: SessionUser): Promise<MailAccount[]> {
+// The shell and provider share the same SessionUser object within a render.
+export const listMailAccounts = cache(async (user: SessionUser): Promise<MailAccount[]> => {
   const mailbox = await getMailboxMetadata(user);
   return [createHostedMailAccount(user, mailbox)];
-}
+});
 
 export async function resolveMailAccount(
   user: SessionUser,

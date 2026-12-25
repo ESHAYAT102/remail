@@ -15,6 +15,7 @@ import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
 
 const labels = {
   account: "Account",
+  connection: "Connection",
   appearance: "Appearance & reading",
   keybinds: "Keyboard shortcuts",
   security: "Security",
@@ -22,6 +23,7 @@ const labels = {
 
 const sectionIcons = {
   account: Icons.sender,
+  connection: Icons.world,
   appearance: Icons.appearance,
   keybinds: Icons.keyboard,
   security: Icons.security,

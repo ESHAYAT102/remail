@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { cache } from "react";
 import { decryptSecret, encryptSecret } from "@/lib/crypto/secret";
 import {
   findDemoUser,
@@ -30,11 +31,11 @@ export async function updateUserName(user: SessionUser, name: string) {
   return { ...user, name };
 }
 
-export async function listUserDomains(user: SessionUser) {
+export const listUserDomains = cache(async (user: SessionUser) => {
   if (isDemoMode()) return listDemoDomains(user.id);
   const rows = await db().select().from(domains).where(eq(domains.userId, user.id));
   return rows.map(rowToDomain);
-}
+});
 
 export async function getUserDomain(user: SessionUser, id: string) {
   if (isDemoMode()) return getDemoDomain(user.id, id);
@@ -147,14 +148,8 @@ export async function getMailboxMetadata(user: SessionUser) {
     const demo = findDemoUser(user.id);
     return demo ? { email: demo.email } : null;
   }
-  const [domain] = await db()
-    .select()
-    .from(domains)
-    .where(eq(domains.userId, user.id));
-  if (domain) {
-    const setup = rowToDomain(domain);
-    if (setup.mailbox) return { email: setup.mailbox };
-  }
+  const [domain] = await listUserDomains(user);
+  if (domain?.mailbox) return { email: domain.mailbox };
   const [row] = await db()
     .select({ email: mailboxes.email })
     .from(mailboxes)

@@ -1,95 +1,53 @@
 import { getMailHostname } from "@/lib/env";
-import { parseAddressList } from "@/lib/mail/compose";
+import { MailError } from "@/lib/mail/errors";
 import { verifyRecords } from "@/lib/dns/doh";
 import { parseZoneFile, synthesizeZone } from "@/lib/dns/parse-zone";
 import { summarizeRequiredDnsChecks } from "@/lib/dns/records";
 import {
   getUserDomain,
   listUserDomains,
-  listUserSent,
   saveUserDomain,
-  saveUserSent,
   setMailboxSecret,
 } from "@/lib/data/accounts";
 import {
-  deleteDemoSent,
+  deleteDemoDraft,
   deleteDemoCollection,
   listDemoCollections,
-  listDemoThreadFolders,
   saveDemoCollection,
+  saveDemoReply,
+  saveDemoSent,
+  saveDemoThreadFlags,
   saveDemoThreadFolder,
 } from "@/lib/demo/store";
 import type { SessionUser } from "@/lib/session";
-import { collectFolderCounts } from "@/lib/mail/folder-counts";
 import { folderCollectionTransfer } from "@/lib/mail/collections";
 import type { DomainProvider, MailProvider } from "@/lib/mail/provider";
 import type {
-  Address,
   ComposeInput,
   DomainSetup,
   MailAccount,
   MailCollection,
   MailViewId,
+  Message,
   ThreadDetail,
 } from "@/lib/mail/types";
-import { pageThreads, toListItem } from "@/lib/mail/list-query";
-import { collectionIdFromView, collectionViewId } from "@/lib/mail/routes";
-import { OWNER_EMAIL, demoThreads } from "./catalog";
-import { threadsFromFixtures } from "./from-fixtures";
+import { collectionViewId, isMailFolder } from "@/lib/mail/routes";
+import { demoCatalog, demoMailbox, listDemoThreads } from "./mailbox";
+import { demoMessage } from "./message";
 
-type DemoMailState = {
-  incoming: ThreadDetail[];
-  hydrated: boolean;
-};
-
-const globalForDemoMail = globalThis as typeof globalThis & {
-  __redaktDemoMail?: DemoMailState;
-};
-
-const demoMailState: DemoMailState = (globalForDemoMail.__redaktDemoMail ??= {
-  incoming: demoThreads.map((thread) => ({
-    ...thread,
-    messages: [...thread.messages],
-  })),
-  hydrated: false,
-});
-const incoming = demoMailState.incoming;
-
-async function hydrate() {
-  if (demoMailState.hydrated) return;
-  try {
-    const fromDisk = await threadsFromFixtures();
-    const seen = new Set(incoming.map((thread) => thread.subject));
-    for (const thread of fromDisk) {
-      if (seen.has(thread.subject)) continue;
-      incoming.push(thread);
-    }
-  } catch {
-    // catalog fallback
-  }
-  demoMailState.hydrated = true;
-}
-
-/**
- * The catalog is written against a fixed placeholder address. Rewriting it to
- * the signed-in mailbox is what lets the thread view say "to me".
- */
-function asOwner<T extends ThreadDetail>(thread: T, user: SessionUser): T {
-  const folder = listDemoThreadFolders(user.id)[thread.id] ?? thread.folder;
-  const collectionId = collectionIdFromView(folder);
-  const swap = (address: Address): Address =>
-    address.email === OWNER_EMAIL ? { name: user.name, email: user.email } : address;
+function newThread(message: Message, folder: "drafts" | "sent"): ThreadDetail {
   return {
-    ...thread,
+    id: message.threadId,
+    draftId: folder === "drafts" ? message.id : undefined,
     folder,
-    collectionIds: collectionId ? [collectionId] : thread.collectionIds,
-    from: swap(thread.from),
-    messages: thread.messages.map((message) => ({
-      ...message,
-      from: swap(message.from),
-      to: message.to.map(swap),
-      cc: message.cc?.map(swap),
-    })),
+    subject: message.subject || "(no subject)",
+    from: message.from,
+    snippet: message.snippet,
+    date: message.date,
+    unread: false,
+    hasAttachment: message.attachments.some((file) => !file.inline),
+    messageCount: 1,
+    messages: [message],
   };
 }
 
@@ -97,6 +55,15 @@ export function createDemoProvider(
   user: SessionUser,
   account: MailAccount,
 ): MailProvider & DomainProvider {
+  const mailbox = async () => demoMailbox(user, await demoCatalog());
+
+  async function move(id: string, destination: MailViewId) {
+    const thread = (await mailbox()).find((item) => item.id === id);
+    if (!thread || thread.draftId || thread.folder === destination) return false;
+    saveDemoThreadFolder(user.id, id, destination);
+    return true;
+  }
+
   const provider: MailProvider & DomainProvider = {
     account,
 
@@ -109,43 +76,29 @@ export function createDemoProvider(
     },
 
     async listThreads(folder, query) {
-      await hydrate();
-      const sent = await listUserSent(user);
-      const threads = [...incoming, ...sent].map((thread) =>
-        asOwner(thread, user),
-      );
-      const pool =
-        folder === "smart"
-          ? threads.filter(
-              (thread) => thread.unread && thread.folder === "inbox",
-            )
-          : threads.filter((thread) => thread.folder === folder);
-      return pageThreads(
-        pool.map(toListItem),
-        { ...query, unread: folder === "smart" ? undefined : query?.unread },
-      );
+      return listDemoThreads(await mailbox(), folder, query);
     },
 
     async getThread(id: string) {
-      await hydrate();
-      const sent = await listUserSent(user);
-      const found =
-        incoming.find((thread) => thread.id === id) ??
-        sent.find((thread) => thread.id === id) ??
-        null;
-      return found ? asOwner(found, user) : null;
+      const found = (await mailbox()).find((thread) => thread.id === id);
+      return found ? structuredClone(found) : null;
     },
 
     async getFolderCounts() {
-      return collectFolderCounts(provider);
+      const counts = { inbox: 0, smart: 0, starred: 0, sent: 0, drafts: 0, spam: 0, trash: 0, archived: 0 };
+      for (const thread of await mailbox()) {
+        if (!thread.unread) continue;
+        if (isMailFolder(thread.folder)) counts[thread.folder]++;
+        if (thread.favorite && !["drafts", "spam", "trash", "starred"].includes(thread.folder)) {
+          counts.starred++;
+        }
+      }
+      counts.smart = counts.inbox;
+      return counts;
     },
 
     async listCollections() {
-      await hydrate();
-      const sent = await listUserSent(user);
-      const threads = [...incoming, ...sent].map((thread) =>
-        asOwner(thread, user),
-      );
+      const threads = await mailbox();
       return listDemoCollections(user.id)
         .map((collection) => {
           const matchingThreads = threads.filter(
@@ -173,7 +126,7 @@ export function createDemoProvider(
         throw new Error("A folder with this name already exists.");
       }
       const collection: MailCollection = {
-        id: `demo_${Date.now().toString(36)}`,
+        id: `demo_${crypto.randomUUID()}`,
         name,
         kind: "folder",
         total: 0,
@@ -210,35 +163,28 @@ export function createDemoProvider(
       selected: boolean,
       fromView: MailViewId,
     ) {
+      const thread = (await mailbox()).find((item) => item.id === id);
+      if (!thread || thread.draftId) return false;
       const collection = listDemoCollections(user.id).find(
         (item) => item.id === collectionId,
       );
       if (!collection) return false;
-      await hydrate();
-      const sent = await listUserSent(user);
-      const thread =
-        incoming.find((item) => item.id === id) ??
-        sent.find((item) => item.id === id);
-      if (!thread) return false;
       const transfer = folderCollectionTransfer(
         collection.id,
         selected,
         fromView,
       );
-      const currentFolder = listDemoThreadFolders(user.id)[id] ?? thread.folder;
-      if (!selected && currentFolder !== transfer.source) return false;
+      if (!selected && thread.folder !== transfer.source) return false;
       saveDemoThreadFolder(user.id, id, transfer.destination);
       return true;
     },
 
     async getAttachment(id: string) {
-      await hydrate();
-      const sent = await listUserSent(user);
-      for (const thread of [...incoming, ...sent]) {
+      for (const thread of await mailbox()) {
         const file = thread.messages
           .flatMap((message) => message.attachments)
           .find((attachment) => attachment.id === id);
-        if (!file?.content) continue;
+        if (file?.content === undefined) continue;
         const bytes =
           typeof file.content === "string"
             ? Buffer.from(file.content, "base64")
@@ -256,166 +202,69 @@ export function createDemoProvider(
       return null;
     },
 
-    async setThreadUnread(id: string, unread: boolean) {
-      await hydrate();
-      const sent = await listUserSent(user);
-      const thread =
-        incoming.find((item) => item.id === id) ??
-        sent.find((item) => item.id === id);
-      if (!thread) return false;
-      thread.unread = unread;
-      if (thread.folder === "sent") await saveUserSent(user, thread);
+    async setThreadUnread(id: string, unread: boolean, readThrough?: Date) {
+      const thread = (await mailbox()).find((item) => item.id === id);
+      if (!thread || thread.draftId) return false;
+      if (!unread && readThrough && Date.parse(thread.date) > +readThrough) return true;
+      saveDemoThreadFlags(user.id, id, { unread });
       return true;
     },
 
-    async archiveThread(id: string, fromFolder: string) {
-      await hydrate();
-      const sent = await listUserSent(user);
-      const thread =
-        incoming.find((item) => item.id === id) ??
-        sent.find((item) => item.id === id);
-      if (!thread) return false;
-      const currentFolder = listDemoThreadFolders(user.id)[id] ?? thread.folder;
-      if (currentFolder === "archived" || fromFolder === "archived") return false;
-      thread.folder = "archived";
-      saveDemoThreadFolder(user.id, id, "archived");
-      if (sent.includes(thread)) await saveUserSent(user, thread);
-      return true;
+    async archiveThread(id) {
+      return move(id, "archived");
     },
 
     async setThreadStarred(id: string, starred: boolean) {
-      await hydrate();
-      const sent = await listUserSent(user);
-      const thread =
-        incoming.find((item) => item.id === id) ??
-        sent.find((item) => item.id === id);
-      if (!thread) return false;
-      thread.favorite = starred;
-      if (sent.includes(thread)) await saveUserSent(user, thread);
+      const thread = (await mailbox()).find((item) => item.id === id);
+      if (!thread || thread.draftId) return false;
+      saveDemoThreadFlags(user.id, id, { favorite: starred });
       return true;
     },
 
-    async moveThread(
-      id: string,
-      destination: "inbox" | "spam" | "trash",
-      fromFolder: string,
-    ) {
-      await hydrate();
-      const sent = await listUserSent(user);
-      const thread =
-        incoming.find((item) => item.id === id) ??
-        sent.find((item) => item.id === id);
-      if (!thread) return false;
-      const currentFolder = listDemoThreadFolders(user.id)[id] ?? thread.folder;
-      if (currentFolder === destination || fromFolder === destination) return false;
-      thread.folder = destination;
-      saveDemoThreadFolder(user.id, id, destination);
-      if (sent.includes(thread)) await saveUserSent(user, thread);
-      return true;
+    async moveThread(id, destination) {
+      return move(id, destination);
     },
 
     async send(input: ComposeInput) {
-      const now = new Date().toISOString();
-      const attachments = (input.attachments ?? []).map((file, index) => ({
-        id: `att_${Date.now()}_${index}`,
-        filename: file.filename,
-        mimeType: file.mimeType,
-        size: file.size,
-        content: file.data,
-      }));
-      const message = {
-        id: `msg_${Date.now()}`,
-        threadId: "",
-        from: { name: user.name, email: user.email },
-        to: input.to.split(/[,;]+/).map((value) => ({ name: "", email: value.trim() })).filter((item) => item.email),
-        cc: input.cc
-          ? input.cc.split(/[,;]+/).map((value) => ({ name: "", email: value.trim() })).filter((item) => item.email)
-          : undefined,
-        date: now,
-        subject: input.subject,
-        snippet: input.text.slice(0, 80) || attachments[0]?.filename || "",
-        text: input.text,
-        html: input.html,
-        attachments,
-      };
-
-      if (input.inReplyTo) {
-        const sent = await listUserSent(user);
-        const thread =
-          incoming.find((item) => item.messages.some((row) => row.id === input.inReplyTo)) ??
-          sent.find((item) => item.messages.some((row) => row.id === input.inReplyTo));
-        if (thread) {
-          message.threadId = thread.id;
-          thread.messages.push(message);
-          thread.snippet = message.snippet;
-          thread.date = now;
-          thread.messageCount = thread.messages.length;
-          if (thread.folder === "sent") await saveUserSent(user, thread);
-          return { id: message.id, threadId: thread.id, sentAt: now };
-        }
+      const sourceId = input.forwardOf ?? input.inReplyTo;
+      const source = sourceId
+        ? (await mailbox()).find((thread) =>
+            !thread.draftId && thread.messages.some((message) => message.id === sourceId))
+        : undefined;
+      const original = input.forwardOf
+        ? source?.messages.find((message) => message.id === input.forwardOf)
+        : undefined;
+      if (input.forwardOf && !original) {
+        throw new MailError("The original message could not be found.");
       }
-
-      const id = `thr_${Date.now()}`;
-      message.threadId = id;
-      const thread: ThreadDetail = {
-        id,
-        folder: "sent",
-        subject: input.subject || "(no subject)",
-        from: { name: user.name, email: user.email },
-        snippet: message.snippet,
-        date: now,
-        unread: false,
-        messageCount: 1,
-        messages: [message],
-      };
-      await saveUserSent(user, thread);
-      if (input.draftId) deleteDemoSent(user.id, input.draftId);
-      return { id: message.id, threadId: id, sentAt: now };
+      const reply = !input.forwardOf && source;
+      const threadId = reply ? reply.id : `thr_${crypto.randomUUID()}`;
+      const message = demoMessage(user, account.email, input, `msg_${crypto.randomUUID()}`, threadId, original);
+      if (reply) saveDemoReply(user.id, message, input.draftId);
+      else saveDemoSent(user.id, newThread(message, "sent"), input.draftId);
+      return { id: message.id, threadId, sentAt: message.date };
     },
 
     async saveDraft(input) {
       const id = input.id ?? `draft_${crypto.randomUUID()}`;
-      const now = new Date().toISOString();
-      const thread: ThreadDetail = {
-        id,
-        draftId: id,
-        folder: "drafts",
-        subject: input.subject || "(no subject)",
-        from: { name: user.name, email: input.from ?? user.email },
-        snippet: input.text.replace(/\s+/g, " ").slice(0, 180),
-        date: now,
-        unread: false,
-        hasAttachment: Boolean(input.attachments?.length),
-        messageCount: 1,
-        messages: [
-          {
-            id,
-            threadId: id,
-            from: { name: user.name, email: input.from ?? user.email },
-            to: parseAddressList(input.to),
-            cc: parseAddressList(input.cc),
-            bcc: parseAddressList(input.bcc),
-            date: now,
-            subject: input.subject,
-            snippet: input.text.replace(/\s+/g, " ").slice(0, 180),
-            text: input.text,
-            html: input.html,
-            attachments: (input.attachments ?? []).map((file) => ({
-              id: crypto.randomUUID(),
-              filename: file.filename,
-              mimeType: file.mimeType,
-              size: file.size,
-              content: file.data,
-            })),
-          },
-        ],
+      if (input.id && !(await mailbox()).some((thread) => thread.draftId === id)) {
+        throw new MailError("Draft not found.");
+      }
+      const message = demoMessage(user, account.email, input, id, id);
+      message.draftContext = {
+        inReplyTo: input.inReplyTo,
+        threadId: input.threadId,
+        forwardOf: input.forwardOf,
+        sendId: input.sendId,
       };
-      await saveUserSent(user, thread);
+      saveDemoSent(user.id, newThread(message, "drafts"));
       return { id };
     },
 
     async deleteDraft(id) {
-      return deleteDemoSent(user.id, id);
+      if (!(await mailbox()).some((thread) => thread.draftId === id)) return false;
+      deleteDemoDraft(user.id, id);
+      return true;
     },
 
     async listDomains() {
