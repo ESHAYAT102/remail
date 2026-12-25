@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { consumeComposeAttachments } from "@/lib/data/compose-attachments";
 import { composeFromRequest } from "@/lib/mail/compose";
 import { hasMailCapability } from "@/lib/mail/connectors";
 import { MailError } from "@/lib/mail/errors";
@@ -18,9 +19,12 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    const { input } = await composeFromRequest(request, {
+    const { input, attachmentUploadIds } = await composeFromRequest(request, {
       requireRecipients: false,
     });
+    if (attachmentUploadIds.length) {
+      input.attachments = await consumeComposeAttachments(user, provider.account.id, attachmentUploadIds);
+    }
     const result = await provider.saveDraft({ ...input, id: input.draftId });
     return NextResponse.json(result);
   } catch (error) {

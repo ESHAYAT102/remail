@@ -90,6 +90,7 @@ import {
 import type { SessionUser } from "@/lib/session";
 import type { UserPreferences } from "@/lib/preferences";
 import { userPreferencesStore } from "@/lib/user-preferences-store";
+import { composeFields, saveQueuedDraft } from "@/lib/mail/draft-client";
 import { usePendingSend, type PendingSend } from "@/lib/mail/use-pending-send";
 import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
 import { MobileNav } from "./mobile-nav";
@@ -371,60 +372,6 @@ export function useMailShell() {
   return context;
 }
 
-function composeFields(input: ComposeInput) {
-  const form = new FormData();
-  if (input.from) form.set("from", input.from);
-  form.set("to", input.to);
-  form.set("cc", input.cc ?? "");
-  form.set("bcc", input.bcc ?? "");
-  form.set("subject", input.subject);
-  form.set("text", input.text);
-  if (input.html) form.set("html", input.html);
-  if (input.inReplyTo) form.set("inReplyTo", input.inReplyTo);
-  if (input.threadId) form.set("threadId", input.threadId);
-  if (input.draftId) form.set("draftId", input.draftId);
-  return form;
-}
-
-function composeBody(input: ComposeInput, files: File[], accountId: string) {
-  const form = composeFields(input);
-  if (files.length === 0) return form;
-  return uploadComposeAttachments(files, accountId).then((uploadIds) => {
-    form.set("attachmentUploadIds", uploadIds.join(","));
-    return form;
-  });
-}
-
-async function uploadComposeAttachments(files: File[], accountId: string) {
-  const chunkSize = 1024 * 1024;
-  const uploadIds: string[] = [];
-  for (const file of files) {
-    const uploadId = crypto.randomUUID();
-    uploadIds.push(uploadId);
-    for (let offset = 0, chunk = 0; offset < file.size || (file.size === 0 && chunk === 0); offset += chunkSize, chunk += 1) {
-      const response = await fetch(
-        `/api/mail/attachment-uploads?account=${encodeURIComponent(accountId)}&upload=${uploadId}&chunk=${chunk}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/octet-stream",
-            "X-File-Name": encodeURIComponent(file.name),
-            "X-File-Type": file.type || "application/octet-stream",
-            "X-File-Size": String(file.size),
-          },
-          body: file.slice(offset, Math.min(file.size, offset + chunkSize)),
-        },
-      );
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(payload?.error ?? `Unable to upload ${file.name}.`);
-      }
-      if (file.size === 0) break;
-    }
-  }
-  return uploadIds;
-}
-
 function threadTabId(accountId: string, threadId: string) {
   return `thread:${accountId}:${threadId}`;
 }
@@ -481,6 +428,8 @@ export function AppShell({
   const [activeTabEdge, setActiveTabEdge] = useState<WorkspaceTabEdge>(null);
   const [domain, setDomain] = useState<DomainSetup | null>(initialDomain);
   const [composeOpen, setComposeOpen] = useState(false);
+  const preparing = useRef(false);
+  const [sending, setSending] = useState(false);
   const [threadComposeIntent, setThreadComposeIntent] = useState<{
     threadId: string;
     mode: "reply" | "forward";
@@ -734,7 +683,7 @@ export function AppShell({
     settle: settlePendingSend,
   } = usePendingSend({
     endpoint: `/api/mail/send?account=${encodeURIComponent(account.id)}`,
-    buildBody: (input, files) => composeBody(input, files, account.id),
+    buildBody: composeFields,
     onDelivered: async (item) => {
       if (item.input.inReplyTo) {
         router.refresh();
@@ -802,12 +751,25 @@ export function AppShell({
   const sendCompose = useCallback(
     async (input: ComposeInput, files: File[] = []) => {
       if (!input.to.trim()) return "Add a recipient.";
-      setRecalled(null);
-      queueSend(input, files);
-      setComposeOpen(false);
-      return null;
+      if (preparing.current) return "A message is being prepared.";
+      preparing.current = true;
+      setSending(true);
+      try {
+        const message = files.length
+          ? await saveQueuedDraft(account.id, input, files, demoMode)
+          : { ...input, draftVersion: undefined };
+        setRecalled(null);
+        queueSend(message, files);
+        setComposeOpen(false);
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : "Unable to save attachments. Try again.";
+      } finally {
+        preparing.current = false;
+        setSending(false);
+      }
     },
-    [queueSend],
+    [account.id, demoMode, queueSend],
   );
 
   const recallSend = useCallback(
@@ -996,7 +958,7 @@ export function AppShell({
       pending,
       recalled,
       clearRecalled,
-      sending: false,
+      sending,
       compose,
       openDraft,
       threadComposeIntent,
@@ -1039,6 +1001,7 @@ export function AppShell({
       updateThreadViewUnread,
       sendPendingNow,
       settlePendingSend,
+      sending,
       sendCompose,
       rememberFolderPage,
       getFolderPage,
@@ -1127,7 +1090,9 @@ export function AppShell({
           editableSender
           supportsDrafts={account.capabilities.includes("drafts")}
           open={composeOpen}
-          sending={false}
+          sending={sending}
+          demoMode={demoMode}
+          recalledFiles={recalled?.files}
           initial={
             composerDraft ??
             recalled?.input ??
@@ -2215,7 +2180,8 @@ export function ThreadRoute({
           onUndo={recallSend}
           onSendNow={sendPendingNow}
           onSettled={settlePendingSend}
-          recalled={recalled?.input ?? null}
+          recalled={recalledReply ? recalled?.input ?? null : null}
+          recalledFiles={recalledReply ? recalled?.files : undefined}
           mode={effectiveReplyMode}
           animateComposerEntrance={animateReplyComposer}
           onMode={updateReplyMode}
@@ -2263,7 +2229,7 @@ export function DraftRoute({ detail }: { detail: ThreadDetail }) {
       html: message.html,
       draftId: detail.draftId,
       attachments: message.attachments.flatMap((attachment) =>
-        attachment.content
+        attachment.content != null
           ? [
               {
                 filename: attachment.filename,

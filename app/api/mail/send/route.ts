@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { consumeComposeAttachments } from "@/lib/data/compose-attachments";
-import { composeFromRequest } from "@/lib/mail/compose";
+import { composeFromRequest, queuedAttachments } from "@/lib/mail/compose";
 import { MailError } from "@/lib/mail/errors";
 import { getMailProvider } from "@/lib/mail/get-provider";
 import { getSessionUser } from "@/lib/session";
@@ -19,6 +19,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Add a recipient." }, { status: 400 });
     }
     const provider = await getMailProvider(user, accountId);
+    if (input.draftVersion && input.draftId) {
+      input.attachments = queuedAttachments(input, await provider.getThread(input.draftId));
+    }
     const result = await provider.send(input);
     return NextResponse.json(result);
   } catch (error) {

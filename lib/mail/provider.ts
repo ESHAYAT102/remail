@@ -43,7 +43,7 @@ export interface MailProvider {
     fromFolder: MailViewId,
   ): Promise<boolean>;
   send(input: ComposeInput): Promise<SendResult>;
-  saveDraft(input: DraftInput): Promise<{ id: string }>;
+  saveDraft(input: DraftInput): Promise<{ id: string; version: string }>;
   deleteDraft(id: string): Promise<boolean>;
 }
 

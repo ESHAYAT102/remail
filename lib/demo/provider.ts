@@ -351,6 +351,7 @@ export function createDemoProvider(
           thread.date = now;
           thread.messageCount = thread.messages.length;
           if (thread.folder === "sent") await saveUserSent(user, thread);
+          if (input.draftId) deleteDemoSent(user.id, input.draftId);
           return { id: message.id, threadId: thread.id, sentAt: now };
         }
       }
@@ -411,7 +412,7 @@ export function createDemoProvider(
         ],
       };
       await saveUserSent(user, thread);
-      return { id };
+      return { id, version: now };
     },
 
     async deleteDraft(id) {

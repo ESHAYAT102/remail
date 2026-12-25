@@ -500,6 +500,7 @@ export function CompactComposer({
   heading,
   initial,
   sending,
+  recalledFiles,
   animateEntrance = true,
   onSend,
   onClose,
@@ -508,6 +509,7 @@ export function CompactComposer({
   heading: string;
   initial: ComposeInput;
   sending: boolean;
+  recalledFiles?: File[];
   /** Animate only when the composer is entering from its hidden state. */
   animateEntrance?: boolean;
   onSend: (input: ComposeInput, files?: File[]) => Promise<string | null>;
@@ -516,7 +518,7 @@ export function CompactComposer({
   const fileRef = useRef<HTMLInputElement>(null);
   const [showCc, setShowCc] = useState(false);
   const [draft, setDraft] = useState<ComposeInput>(initial);
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<File[]>(recalledFiles ?? []);
   const [entered, setEntered] = useState(!animateEntrance);
   const [sendError, setSendError] = useState("");
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -559,6 +561,7 @@ export function CompactComposer({
   };
 
   const submit = async () => {
+    if (sending) return;
     const pending = (
       document.getElementById("reply-to") as HTMLInputElement | null
     )?.value.trim();
@@ -576,6 +579,8 @@ export function CompactComposer({
   return (
     <div
       {...stylex.props(styles.card, entered ? styles.cardIn : styles.cardEnter)}
+      inert={sending}
+      aria-busy={sending}
       onDragOver={onDragOver}
       onDragEnter={onDragEnter}
       onDragLeave={onDragLeave}

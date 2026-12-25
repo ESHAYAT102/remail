@@ -140,6 +140,8 @@ export type ComposeInput = {
   inReplyTo?: string;
   threadId?: string;
   draftId?: string;
+  /** Version of a persisted attachment draft, checked before delivery. */
+  draftVersion?: string;
   attachments?: ComposeAttachment[];
 };
 

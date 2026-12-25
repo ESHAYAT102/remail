@@ -127,8 +127,8 @@ function toMessage(
     snippet: (stripPlainTextReplyHistory(row.text) ?? "")
       .replace(/\s+/g, " ")
       .slice(0, 180),
-    text: stripPlainTextReplyHistory(row.text),
-    html: stripHtmlReplyHistory(row.html),
+    text: row.folder === "drafts" ? row.text ?? undefined : stripPlainTextReplyHistory(row.text),
+    html: row.folder === "drafts" ? row.html ?? undefined : stripHtmlReplyHistory(row.html),
     attachments: attachments.map((file) => ({
       id: file.id,
       filename: file.filename,
@@ -364,6 +364,9 @@ export function createResendProvider(
                 eq(hostedMessages.userId, user.id),
                 eq(hostedMessages.id, input.draftId),
                 eq(hostedMessages.folder, "drafts"),
+                input.draftVersion
+                  ? eq(hostedMessages.receivedAt, new Date(input.draftVersion))
+                  : undefined,
               ),
             );
         }
@@ -449,7 +452,7 @@ export function createResendProvider(
           );
         }
       });
-      return { id };
+      return { id, version: now.toISOString() };
     },
     async deleteDraft(id) {
       const deleted = await database
