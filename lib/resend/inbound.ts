@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { domains, hostedAttachments, hostedMessages } from "@/lib/db/schema";
 import { getResend, unwrapResend } from "./client";
@@ -52,7 +52,8 @@ export async function ingestReceivedEmail(data: ReceivedData) {
       replyTo: hostedMessages.replyTo,
     })
     .from(hostedMessages)
-    .where(eq(hostedMessages.userId, owner.userId))
+    // A saved draft of a reply must not capture the conversation's next message.
+    .where(and(eq(hostedMessages.userId, owner.userId), ne(hostedMessages.folder, "drafts")))
     .orderBy(desc(hostedMessages.receivedAt));
   const parent = candidates.find(
     (candidate) =>
