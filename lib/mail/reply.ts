@@ -1,5 +1,5 @@
 import { joinAddresses, parseAddress } from "./addresses.ts";
-import { addRedaktFooter } from "./composer-footer.ts";
+import { addRemailFooter } from "./composer-footer.ts";
 import { isOnOwnDomain, isOwnAddress } from "./identity.ts";
 import type { Address, ComposeInput, Message } from "./types";
 
@@ -22,7 +22,7 @@ export function draftFromMessage(
   mode: ReplyMode,
   message: Message,
   identity: ReplyIdentity,
-  includeRedaktFooter = true,
+  includeRemailFooter = true,
 ): ComposeInput {
   const { ownEmails, ownDomains = [], defaultFrom } = identity;
   const isMine = (email: string) =>
@@ -43,7 +43,7 @@ export function draftFromMessage(
     candidates.find((email) => isOwnAddress(email, ownEmails)) ??
     candidates.find((email) => isMine(email)) ??
     defaultFrom;
-  const text = addRedaktFooter("", includeRedaktFooter);
+  const text = addRemailFooter("", includeRemailFooter);
 
   if (mode === "forward") {
     // The server adds the original message and its attachments.

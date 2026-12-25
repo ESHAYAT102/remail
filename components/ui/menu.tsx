@@ -66,8 +66,8 @@ const styles = stylex.create({
     },
     "@media (hover: hover) and (prefers-reduced-motion: no-preference)": {
       "[data-highlighted]": {
-        "--redakt-folder-front-scale": 0.88,
-        "--redakt-folder-badge-shift": "1px",
+        "--remail-folder-front-scale": 0.88,
+        "--remail-folder-badge-shift": "1px",
       },
     },
     "[data-highlighted]": {

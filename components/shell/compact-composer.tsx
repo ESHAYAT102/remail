@@ -263,22 +263,26 @@ export function DraftStatusText({ status }: { status: DraftStatus }) {
 
 export function CompactComposer({
   accountId,
+  demoMode,
   mode,
   heading,
   initial,
   original,
   sending,
+  recalledFiles,
   animateEntrance = true,
   onSend,
   onClose,
 }: {
   accountId: string;
+  demoMode: boolean;
   mode: ReplyMode;
   heading: string;
   initial: ComposeInput;
   /** What a forward carries along, for its note and the size limit. */
   original: { attachments: ReadonlyArray<{ size: number }> };
   sending: boolean;
+  recalledFiles?: File[];
   /** Animate only when the composer is entering from its hidden state. */
   animateEntrance?: boolean;
   onSend: (input: ComposeInput, files?: File[]) => Promise<string | null>;
@@ -289,7 +293,7 @@ export function CompactComposer({
   const [showCc, setShowCc] = useState(false);
   const [start, setStart] = useState(() => {
     const { files = [], ...input } = initial;
-    return { mode, input, files };
+    return { mode, input, files: recalledFiles ?? files };
   });
   const [draft, setDraft] = useState<ComposeInput>(start.input);
   const [files, setFiles] = useState<File[]>(start.files);
@@ -359,6 +363,7 @@ export function CompactComposer({
 
   const autosave = useDraftAutosave({
     accountId,
+    demoMode,
     input: draft,
     files,
     enabled: edited || recalled,
@@ -437,6 +442,8 @@ export function CompactComposer({
   return (
     <div
       {...stylex.props(styles.card, entered ? styles.cardIn : styles.cardEnter)}
+      inert={sending}
+      aria-busy={sending}
       onDragOver={onDragOver}
       onDragEnter={onDragEnter}
       onDragLeave={onDragLeave}

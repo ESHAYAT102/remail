@@ -80,7 +80,7 @@ function thread(seed: Seed): ThreadDetail {
 
 const mira: Address = { name: "Mira Chen", email: "mira@fieldnotes.co" };
 const northline: Address = { name: "Northline Studio", email: "billing@northline.studio" };
-const redakt: Address = { name: "Remail", email: "hello@remail.dev" };
+const remail: Address = { name: "Remail", email: "hello@remail.dev" };
 const jordan: Address = { name: "Jordan Vale", email: "jordan@vale.design" };
 const priya: Address = { name: "Priya Shah", email: "priya@orbit.systems" };
 const luis: Address = { name: "Luis Ortega", email: "luis@northline.studio" };
@@ -91,13 +91,13 @@ const aisha: Address = { name: "Aisha Rahman", email: "aisha@lumen.mail" };
 const kenji: Address = { name: "Kenji Mori", email: "kenji@mori.lab" };
 const newsletter: Address = { name: "Define Weekly", email: "news@define.app" };
 const noreply: Address = { name: "GitHub", email: "noreply@github.com" };
-const calendar: Address = { name: "Calendar", email: "calendar@redakt.local" };
+const calendar: Address = { name: "Calendar", email: "calendar@remail.local" };
 
 const featured: ThreadDetail[] = [
   thread({
     id: "thr_early",
     subject: "Get early access to Remail",
-    from: redakt,
+    from: remail,
     date: "2026-08-31T06:56:00.000Z",
     unread: true,
     html: `<p>Hi Ada,</p>
@@ -116,7 +116,7 @@ const featured: ThreadDetail[] = [
   thread({
     id: "thr_welcome",
     subject: "Welcome to your inbox",
-    from: redakt,
+    from: remail,
     date: "2026-08-31T14:12:00.000Z",
     unread: true,
     html: `<p>Ada —</p>
@@ -138,7 +138,7 @@ Not urgent, just noting it before I forget.
 Ada`,
       },
       {
-        from: redakt,
+        from: remail,
         date: "2026-09-01T11:40:00.000Z",
         html: `<p>That's the right instinct, and it's the note we hear most often from people who read a lot of long mail.</p>
 <p>We're pulling the controls out of the message surface entirely in the next release — they'll live in the header and on hover, so a message at rest is just the text the sender wrote. Treating DNS as a first-class screen came from the same principle, and it's the change people notice first.</p>

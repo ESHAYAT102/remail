@@ -8,7 +8,7 @@ import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
  */
 export function preserveCurrentSession() {
   return {
-    id: "redakt-preserve-current-session",
+    id: "remail-preserve-current-session",
     endpoints: {
       preserveCurrentDeviceSession: createAuthEndpoint(
         "/multi-session/preserve-current",

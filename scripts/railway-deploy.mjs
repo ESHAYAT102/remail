@@ -108,8 +108,8 @@ async function verifyProjectToken() {
     headers: {
       "Content-Type": "application/json",
       "Project-Access-Token": token,
-      "User-Agent": "redakt-trylle-deploy/1.0",
-      "x-source": process.env.RAILWAY_CALLER ?? "redakt-trylle-deploy",
+      "User-Agent": "remail-trylle-deploy/1.0",
+      "x-source": process.env.RAILWAY_CALLER ?? "remail-trylle-deploy",
     },
     body: JSON.stringify({
       query: `

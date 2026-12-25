@@ -227,8 +227,9 @@ export function createDemoProvider(
 
     async send(input: ComposeInput) {
       const sourceId = input.forwardOf ?? input.inReplyTo;
+      const threads = sourceId || input.draftVersion ? await mailbox() : [];
       const source = sourceId
-        ? (await mailbox()).find((thread) =>
+        ? threads.find((thread) =>
             !thread.draftId && thread.messages.some((message) => message.id === sourceId))
         : undefined;
       const original = input.forwardOf
@@ -240,8 +241,14 @@ export function createDemoProvider(
       const reply = !input.forwardOf && source;
       const threadId = reply ? reply.id : `thr_${crypto.randomUUID()}`;
       const message = demoMessage(user, account.email, input, `msg_${crypto.randomUUID()}`, threadId, original);
-      if (reply) saveDemoReply(user.id, message, input.draftId);
-      else saveDemoSent(user.id, newThread(message, "sent"), input.draftId);
+      const draft = input.draftVersion
+        ? threads.find((thread) => thread.draftId === input.draftId)
+        : undefined;
+      const draftId = !input.draftVersion || draft?.date === input.draftVersion
+        ? input.draftId
+        : undefined;
+      if (reply) saveDemoReply(user.id, message, draftId);
+      else saveDemoSent(user.id, newThread(message, "sent"), draftId);
       return { id: message.id, threadId, sentAt: message.date };
     },
 
@@ -258,7 +265,7 @@ export function createDemoProvider(
         sendId: input.sendId,
       };
       saveDemoSent(user.id, newThread(message, "drafts"));
-      return { id };
+      return { id, version: message.date };
     },
 
     async deleteDraft(id) {

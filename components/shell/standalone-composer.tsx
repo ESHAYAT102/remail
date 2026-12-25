@@ -348,6 +348,8 @@ function fileExt(name: string) {
 type SendError = { field?: "from" | "to" | "cc" | "bcc"; message: string };
 
 export function StandaloneComposer({
+  recalledFiles,
+  demoMode,
   accountId,
   senderEmail,
   editableSender,
@@ -365,6 +367,8 @@ export function StandaloneComposer({
   supportsDrafts: boolean;
   open: boolean;
   sending: boolean;
+  recalledFiles?: File[];
+  demoMode: boolean;
   initial: ComposeInput;
   /** A queued message pulled back out of the undo window. */
   recalled?: ComposeInput | null;
@@ -379,7 +383,7 @@ export function StandaloneComposer({
   const [busy, setBusy] = useState(false);
   // Decoding saved attachments is slow, so read the starting content once.
   const [start] = useState(() => {
-    const files = initial.files ?? filesFromDraft(initial);
+    const files = recalledFiles ?? initial.files ?? filesFromDraft(initial);
     const input = {
       ...initial,
       from: editableSender ? initial.from ?? senderEmail : initial.from,
@@ -395,6 +399,7 @@ export function StandaloneComposer({
   const hasContent = hasDraftContent(draft, files);
   const autosave = useDraftAutosave({
     accountId,
+    demoMode,
     input: draft,
     files,
     enabled: open && supportsDrafts && hasContent,
@@ -519,6 +524,7 @@ export function StandaloneComposer({
       <Dialog.Portal>
         <Dialog.Backdrop className={stylex.props(styles.backdrop).className} />
         <Dialog.Popup
+          aria-busy={busy || sending}
           initialFocus={toRef}
           {...stylex.props(styles.popup, expanded && styles.popupExpanded)}
         >
@@ -526,7 +532,7 @@ export function StandaloneComposer({
           <Dialog.Description className="sr-only">
             Write and send a new message.
           </Dialog.Description>
-          <div {...stylex.props(styles.chrome)}>
+          <div {...stylex.props(styles.chrome)} inert={busy || sending}>
             <div {...stylex.props(styles.recipients)}>
               {editableSender ? (
                 <SenderField
@@ -611,6 +617,7 @@ export function StandaloneComposer({
           >
             <div
               {...stylex.props(styles.body)}
+              inert={busy || sending}
               onDragOver={onDragOver}
               onDragEnter={onDragEnter}
               onDragLeave={onDragLeave}
@@ -688,7 +695,7 @@ export function StandaloneComposer({
                 {sendError.message}
               </div>
             ) : null}
-            <div {...stylex.props(styles.foot)}>
+            <div {...stylex.props(styles.foot)} inert={busy || sending}>
               <div {...stylex.props(styles.tools)}>
                 <input
                   ref={fileRef}

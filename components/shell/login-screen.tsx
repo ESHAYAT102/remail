@@ -5,7 +5,6 @@ import Link from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import * as stylex from "@stylexjs/stylex";
 import { colors, fonts, radius, space } from "@/theme/tokens.stylex";
-import { formatShortWhen } from "@/lib/format";
 import type { LoginFields } from "@/lib/login";
 import { LoginForm } from "./login-form";
 
@@ -16,7 +15,7 @@ const cards = [
     from: "Remail",
     subject: "Welcome to Remail",
     snippet: "Your mailbox is ready.",
-    date: "2026-08-31T14:12:00.000Z",
+    date: "Aug 31",
     unread: true,
     left: "-2%",
     rotate: -9,
@@ -26,7 +25,7 @@ const cards = [
     from: "Northline Studio",
     subject: "Invoice 1842 is ready",
     snippet: "August retainer, due September 14.",
-    date: "2026-08-30T20:40:00.000Z",
+    date: "Aug 30",
     unread: false,
     left: "8%",
     rotate: 4,
@@ -36,7 +35,7 @@ const cards = [
     from: "Mira Chen",
     subject: "Notes from Thursday",
     snippet: "Three things I don’t want to lose.",
-    date: "2026-08-28T23:05:00.000Z",
+    date: "Aug 28",
     unread: false,
     left: "18%",
     rotate: -3,
@@ -46,7 +45,7 @@ const cards = [
     from: "Ada Meridian",
     subject: "Re: Kickoff tomorrow",
     snippet: "I’ll send the agenda tonight.",
-    date: "2026-08-31T11:04:00.000Z",
+    date: "Aug 31",
     unread: false,
     left: "30%",
     rotate: 6,
@@ -56,7 +55,7 @@ const cards = [
     from: "Remail",
     subject: "Your domain is live",
     snippet: "Mailboxes are ready to receive.",
-    date: "2026-08-31T06:56:00.000Z",
+    date: "Aug 31",
     unread: true,
     left: "40%",
     rotate: -6,
@@ -66,7 +65,7 @@ const cards = [
     from: "Fieldnotes",
     subject: "Design review",
     snippet: "Comments on the reader and the list.",
-    date: "2026-08-29T16:20:00.000Z",
+    date: "Aug 29",
     unread: true,
     left: "52%",
     rotate: 3,
@@ -76,7 +75,7 @@ const cards = [
     from: "Orbit Labs",
     subject: "Keys rotated",
     snippet: "DKIM is publishing on the new selector.",
-    date: "2026-08-30T09:18:00.000Z",
+    date: "Aug 30",
     unread: false,
     left: "62%",
     rotate: -7,
@@ -86,7 +85,7 @@ const cards = [
     from: "Jules Park",
     subject: "Draft for Friday",
     snippet: "Can you look at the second paragraph?",
-    date: "2026-08-31T18:40:00.000Z",
+    date: "Aug 31",
     unread: true,
     left: "72%",
     rotate: 5,
@@ -96,7 +95,7 @@ const cards = [
     from: "Harbor Freight",
     subject: "Receipt for order 4401",
     snippet: "Delivered to the studio this morning.",
-    date: "2026-08-27T15:02:00.000Z",
+    date: "Aug 27",
     unread: false,
     left: "82%",
     rotate: -4,
@@ -106,7 +105,7 @@ const cards = [
     from: "Remail",
     subject: "Two people joined",
     snippet: "hello@ and billing@ are active.",
-    date: "2026-08-31T08:22:00.000Z",
+    date: "Aug 31",
     unread: true,
     left: "92%",
     rotate: 8,
@@ -361,7 +360,7 @@ export function LoginScreen({
               <div {...stylex.props(styles.cardTop)}>
                 {card.unread ? <span {...stylex.props(styles.dot)} /> : null}
                 <span {...stylex.props(styles.from)}>{card.from}</span>
-                <span {...stylex.props(styles.when)}>{formatShortWhen(card.date)}</span>
+                <span {...stylex.props(styles.when)}>{card.date}</span>
               </div>
               <div {...stylex.props(styles.subject)}>{card.subject}</div>
               <div {...stylex.props(styles.snippet)}>{card.snippet}</div>

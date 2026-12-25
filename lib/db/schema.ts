@@ -26,7 +26,7 @@ export const userPreferences = pgTable("user_preferences", {
   theme: text("theme").notNull().default("system"),
   density: text("density").notNull().default("comfortable"),
   loadRemoteImages: boolean("load_remote_images").notNull().default(true),
-  includeRedaktFooter: boolean("include_redakt_footer").notNull().default(true),
+  includeRemailFooter: boolean("include_redakt_footer").notNull().default(true),
   singleKeyShortcuts: boolean("single_key_shortcuts").notNull().default(true),
   messagePreview: text("message_preview").notNull().default("one"),
   defaultSenderAlias: text("default_sender_alias").notNull().default(""),

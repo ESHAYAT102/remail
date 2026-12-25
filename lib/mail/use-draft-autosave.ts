@@ -22,6 +22,7 @@ const RETRY_LARGE_MS = 60_000;
  */
 export function useDraftAutosave({
   accountId,
+  demoMode = false,
   input,
   files,
   enabled,
@@ -29,6 +30,7 @@ export function useDraftAutosave({
   alreadySaved,
 }: {
   accountId: string;
+  demoMode?: boolean;
   input: ComposeInput;
   files: File[];
   /** False while there is nothing written that is worth keeping. */
@@ -47,7 +49,7 @@ export function useDraftAutosave({
   const [saver] = useState(() =>
     createDraftSaver({
       draftId: input.draftId,
-      save: (next, nextFiles) => persistDraft(accountId, next, nextFiles),
+      save: (next, nextFiles) => persistDraft(accountId, next, nextFiles, demoMode),
       remove: (id) => removeDraft(accountId, id),
       onStatus: setStatus,
       onSaved: (saved, id) => {

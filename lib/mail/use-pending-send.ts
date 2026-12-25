@@ -250,6 +250,7 @@ export function createPendingSendController(
       queuedAt,
       sendAt: queuedAt + UNDO_WINDOW_MS,
       status: "queued",
+      draftSaved: Boolean(input.draftVersion),
       uncertain: Boolean(input.sendId),
     };
     queued.set(item.id, item);
@@ -258,7 +259,7 @@ export function createPendingSendController(
       item.id,
       schedule(() => void deliver(item.id), UNDO_WINDOW_MS),
     );
-    keepDraft(item);
+    if (!item.draftSaved) keepDraft(item);
     return item;
   };
 
@@ -289,10 +290,16 @@ export function createPendingSendController(
    */
   const flush = (sendBeacon: (url: string, body: FormData) => boolean) => {
     for (const item of items()) {
-      if (item.status !== "queued" || item.files.length > 0 || (options.saveDraft && !item.draftSaved)) continue;
-      const body = options.buildBody({ ...item.input, sendId: item.id }, item.files);
-      if (body instanceof FormData && sendBeacon(options.endpoint, body)) {
-        forget(item.id);
+      if (item.status !== "queued" ||
+          (item.files.length > 0 && !item.input.draftVersion) ||
+          (options.saveDraft && !item.draftSaved)) continue;
+      try {
+        const body = options.buildBody({ ...item.input, sendId: item.id }, item.files);
+        if (body instanceof FormData && sendBeacon(options.endpoint, body)) {
+          forget(item.id);
+        }
+      } catch (error) {
+        reportError("Unable to hand off queued message", error);
       }
     }
   };

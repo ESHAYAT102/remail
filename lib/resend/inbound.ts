@@ -157,6 +157,7 @@ async function storeReceivedEmail(data: ReceivedData, userId: string, recovery?:
               where lower(key) in ('in-reply-to', 'references')) end` : sql`null`,
     })
     .from(hostedMessages)
+    // A saved draft of a reply must not capture the conversation's next message.
     .where(and(eq(hostedMessages.userId, userId), ne(hostedMessages.folder, "drafts")))
     .orderBy(desc(hostedMessages.receivedAt));
   const parent = candidates.find(

@@ -3,7 +3,7 @@ import { auth } from "./auth";
 import { findDemoUser } from "./demo/store";
 import { isDemoMode } from "./env";
 
-export const DEMO_COOKIE = "redakt_demo";
+export const DEMO_COOKIE = "remail_demo";
 
 export type SessionUser = {
   id: string;
@@ -15,7 +15,7 @@ export type SessionUser = {
 export const demoUser: SessionUser = {
   id: "demo",
   name: "Ada Meridian",
-  email: "ada@redakt.local",
+  email: "ada@remail.local",
   image: null,
 };
 

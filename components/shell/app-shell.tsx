@@ -114,6 +114,7 @@ import {
 import type { SessionUser } from "@/lib/session";
 import type { UserPreferences } from "@/lib/preferences";
 import { userPreferencesStore } from "@/lib/user-preferences-store";
+import { composeFields, saveQueuedDraft } from "@/lib/mail/draft-client";
 import { usePendingSend, type PendingSend } from "@/lib/mail/use-pending-send";
 import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
 import { MobileNav } from "./mobile-nav";
@@ -284,7 +285,7 @@ type MailShellContextValue = {
 };
 
 const MailShellContext = createContext<MailShellContextValue | null>(null);
-const WORKSPACE_TABS_CHANGE_EVENT = "redakt:workspace-tabs-change";
+const WORKSPACE_TABS_CHANGE_EVENT = "remail:workspace-tabs-change";
 const EMPTY_WORKSPACE_TABS = "[]";
 const EMPTY_THREADS: Thread[] = [];
 const workspaceTabsFallback = new Map<string, string>();
@@ -398,62 +399,6 @@ export function useMailShell() {
   return context;
 }
 
-function composeFields(input: ComposeInput) {
-  const form = new FormData();
-  if (input.from) form.set("from", input.from);
-  form.set("to", input.to);
-  form.set("cc", input.cc ?? "");
-  form.set("bcc", input.bcc ?? "");
-  form.set("subject", input.subject);
-  form.set("text", input.text);
-  if (input.html) form.set("html", input.html);
-  if (input.inReplyTo) form.set("inReplyTo", input.inReplyTo);
-  if (input.threadId) form.set("threadId", input.threadId);
-  if (input.forwardOf) form.set("forwardOf", input.forwardOf);
-  if (input.draftId) form.set("draftId", input.draftId);
-  if (input.sendId) form.set("sendId", input.sendId);
-  return form;
-}
-
-function composeBody(input: ComposeInput, files: File[], accountId: string) {
-  const form = composeFields(input);
-  if (files.length === 0) return form;
-  return uploadComposeAttachments(files, accountId).then((uploadIds) => {
-    form.set("attachmentUploadIds", uploadIds.join(","));
-    return form;
-  });
-}
-
-async function uploadComposeAttachments(files: File[], accountId: string) {
-  const chunkSize = 1024 * 1024;
-  const uploadIds: string[] = [];
-  for (const file of files) {
-    const uploadId = crypto.randomUUID();
-    uploadIds.push(uploadId);
-    for (let offset = 0, chunk = 0; offset < file.size || (file.size === 0 && chunk === 0); offset += chunkSize, chunk += 1) {
-      const response = await fetch(
-        `/api/mail/attachment-uploads?account=${encodeURIComponent(accountId)}&upload=${uploadId}&chunk=${chunk}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/octet-stream",
-            "X-File-Name": encodeURIComponent(file.name),
-            "X-File-Type": file.type || "application/octet-stream",
-            "X-File-Size": String(file.size),
-          },
-          body: file.slice(offset, Math.min(file.size, offset + chunkSize)),
-        },
-      );
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(payload?.error ?? `Unable to upload ${file.name}.`);
-      }
-      if (file.size === 0) break;
-    }
-  }
-  return uploadIds;
-}
-
 /** Rerenders whenever a recent thread change is added, saved or rolled back. */
 function useThreadChanges() {
   return useSyncExternalStore(
@@ -531,7 +476,7 @@ export function AppShell({
   }, []);
   const routeFolder =
     route?.kind === "folder" || route?.kind === "thread" ? route.folder : null;
-  const tabStorageKey = `redakt:workspace-tabs:v2:${encodeURIComponent(user.id)}:${encodeURIComponent(account.id)}`;
+  const tabStorageKey = `remail:workspace-tabs:v2:${encodeURIComponent(user.id)}:${encodeURIComponent(account.id)}`;
   const [tabs, setTabs] = useWorkspaceTabs(tabStorageKey);
   const [activeUser, setActiveUser] = useState(user);
   const subscribePreferences = useCallback(
@@ -558,6 +503,8 @@ export function AppShell({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [composerDraft, setComposerDraft] = useState<ComposeInput | null>(null);
   const [composerSession, setComposerSession] = useState(0);
+  const preparing = useRef(false);
+  const [sending, setSending] = useState(false);
   const [recalled, setRecalled] = useState<PendingSend | null>(null);
   const threadChanges = useThreadChanges();
   const refreshMailbox = useMailboxRefresh();
@@ -756,7 +703,7 @@ export function AppShell({
     settle: settlePendingSend,
   } = usePendingSend({
     endpoint: `/api/mail/send?account=${encodeURIComponent(account.id)}`,
-    buildBody: (input, files) => composeBody(input, files, account.id),
+    buildBody: composeFields,
     onDelivered: async (item) => {
       if (item.input.inReplyTo) {
         refreshMailbox();
@@ -824,12 +771,25 @@ export function AppShell({
   const sendCompose = useCallback(
     async (input: ComposeInput, files: File[] = []) => {
       if (!input.to.trim()) return "Add a recipient.";
-      setRecalled(null);
-      queueSend(input, files);
-      setComposeOpen(false);
-      return null;
+      if (preparing.current) return "A message is being prepared.";
+      preparing.current = true;
+      setSending(true);
+      try {
+        const message = files.length
+          ? await saveQueuedDraft(account.id, input, files, demoMode)
+          : { ...input, draftVersion: undefined };
+        setRecalled(null);
+        queueSend(message, files);
+        setComposeOpen(false);
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : "Unable to save attachments. Try again.";
+      } finally {
+        preparing.current = false;
+        setSending(false);
+      }
     },
-    [queueSend],
+    [account.id, demoMode, queueSend],
   );
 
   const recallSend = useCallback(
@@ -847,6 +807,8 @@ export function AppShell({
   );
 
   const clearRecalled = useCallback(() => setRecalled(null), []);
+  // A recalled reply belongs to its thread's composer, not this one.
+  const recalledMessage = recalled?.input.inReplyTo ? null : recalled;
 
   const closeTabs = useCallback(
     (ids: string[]) => {
@@ -948,7 +910,7 @@ export function AppShell({
         !isTyping(event)
       ) {
         event.preventDefault();
-        window.dispatchEvent(new Event("redakt:create-folder"));
+        window.dispatchEvent(new Event("remail:create-folder"));
         return;
       }
       if (
@@ -1034,7 +996,7 @@ export function AppShell({
       pending,
       recalled,
       clearRecalled,
-      sending: false,
+      sending,
       compose,
       openDraft,
       threadComposeIntent,
@@ -1073,6 +1035,7 @@ export function AppShell({
       deleteDraft,
       sendPendingNow,
       settlePendingSend,
+      sending,
       sendCompose,
       rememberFolderPage,
       getFolderPage,
@@ -1185,7 +1148,7 @@ export function AppShell({
           </div>
         </main>
         <StandaloneComposer
-          key={`${composerSession}:${composerDraft?.draftId ?? recalled?.id ?? "new"}:${preferences.includeRedaktFooter}`}
+          key={`${composerSession}:${composerDraft?.draftId ?? recalledMessage?.id ?? "new"}:${preferences.includeRemailFooter}`}
           accountId={account.id}
           senderEmail={defaultSenderEmail(
             account.email,
@@ -1195,13 +1158,15 @@ export function AppShell({
           editableSender
           supportsDrafts={account.capabilities.includes("drafts")}
           open={composeOpen}
-          sending={false}
+          sending={sending}
+          demoMode={demoMode}
+          recalledFiles={recalledMessage?.files}
           initial={
             composerDraft ??
-            recalled?.input ??
-            emptyComposeInput(preferences.includeRedaktFooter)
+            recalledMessage?.input ??
+            emptyComposeInput(preferences.includeRemailFooter)
           }
-          recalled={recalled?.input ?? null}
+          recalled={recalledMessage?.input ?? null}
           onOpenChange={(next) => {
             if (!next) {
               setRecalled(null);
@@ -2403,7 +2368,8 @@ export function ThreadRoute({
           onUndo={recallSend}
           onSendNow={sendPendingNow}
           onSettled={settlePendingSend}
-          recalled={recalled?.input ?? null}
+          recalled={recalledReply ? recalled?.input ?? null : null}
+          recalledFiles={recalledReply ? recalled?.files : undefined}
           mode={effectiveReplyMode}
           animateComposerEntrance={animateReplyComposer}
           onMode={updateReplyMode}
@@ -2416,7 +2382,7 @@ export function ThreadRoute({
             return error;
           }}
           loadRemoteImages={preferences.loadRemoteImages}
-          includeRedaktFooter={preferences.includeRedaktFooter}
+          includeRemailFooter={preferences.includeRemailFooter}
           theme={preferences.theme}
         />
       </div>
@@ -2452,7 +2418,7 @@ export function DraftRoute({ detail }: { detail: ThreadDetail }) {
       html: message.html,
       draftId: detail.draftId,
       attachments: message.attachments.flatMap((attachment) =>
-        attachment.content
+        attachment.content != null
           ? [
               {
                 filename: attachment.filename,

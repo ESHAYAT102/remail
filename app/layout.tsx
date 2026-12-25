@@ -3,7 +3,7 @@ import { TrackInputModality } from "@/components/ui/input-modality";
 import { DisableThemeTransitions } from "@/components/ui/theme-transitions";
 import "./globals.css";
 
-const applyThemeBeforePaint = `(function(){try{var match=document.cookie.match(/(?:^|; )redakt_theme=([^;]*)/);var theme=match?decodeURIComponent(match[1]):"system";if(theme==="light"||theme==="dark")document.documentElement.dataset.theme=theme;else delete document.documentElement.dataset.theme}catch(error){}})()`;
+const applyThemeBeforePaint = `(function(){try{var match=document.cookie.match(/(?:^|; )remail_theme=([^;]*)/)||document.cookie.match(/(?:^|; )[a-z]+_theme=([^;]*)/);var theme=match?decodeURIComponent(match[1]):"system";if(theme==="light"||theme==="dark")document.documentElement.dataset.theme=theme;else delete document.documentElement.dataset.theme}catch(error){}})()`;
 
 export const metadata: Metadata = {
   title: {

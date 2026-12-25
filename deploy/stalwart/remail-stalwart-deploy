@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 readonly PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-readonly DEPLOY_DIR=/opt/redakt/stalwart
+readonly DEPLOY_DIR=/opt/remail/stalwart
 readonly COMPOSE_FILE="$DEPLOY_DIR/compose.production.yml"
 readonly ENV_FILE="$DEPLOY_DIR/stalwart.env"
 readonly BACKUP_ROOT="$DEPLOY_DIR/backups"
@@ -122,7 +122,7 @@ update_stalwart() {
   require_deployment_files
   validate_target_image "$target"
 
-  exec 9>/run/lock/redakt-stalwart-deploy.lock
+  exec 9>/run/lock/remail-stalwart-deploy.lock
   flock -n 9 || fail "another Stalwart operation is already running"
 
   id="$(container_id)"
@@ -145,7 +145,7 @@ update_stalwart() {
 
   timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
   backup_dir="$BACKUP_ROOT/$timestamp"
-  rollback_tag="redakt/stalwart-rollback:$timestamp"
+  rollback_tag="remail/stalwart-rollback:$timestamp"
   install -d -o root -g docker -m 0750 "$backup_dir"
   docker image tag "$current_id" "$rollback_tag"
 

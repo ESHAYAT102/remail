@@ -167,6 +167,8 @@ export type ComposeInput = {
   draftId?: string;
   /** Stays the same when a send is retried, so it is only delivered once. */
   sendId?: string;
+  /** Version of a persisted attachment draft, checked before delivery. */
+  draftVersion?: string;
   attachments?: ComposeAttachment[];
   /** Browser only: files handed back to the composer when a send is undone. */
   files?: File[];

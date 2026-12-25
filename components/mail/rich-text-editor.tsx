@@ -141,7 +141,7 @@ function SerializePlugin({ onChange }: { onChange: (value: RichTextValue) => voi
             const body = $generateHtmlFromNodes(editor);
             return {
               text,
-              html: text.trim() ? `<div class="redakt-composer">${body}</div>` : undefined,
+              html: text.trim() ? `<div class="remail-composer">${body}</div>` : undefined,
             };
           },
           { editor },
@@ -256,7 +256,7 @@ export function RichTextComposer({
   children: React.ReactNode;
 }) {
   const [initialConfig] = useState<InitialConfigType>(() => ({
-    namespace: "redakt-composer",
+    namespace: "remail-composer",
     theme: { paragraph: paragraphClassName },
     editorState: initialEditorState(initialText, initialHtml),
     onError(error) {

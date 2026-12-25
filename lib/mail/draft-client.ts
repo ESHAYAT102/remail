@@ -24,9 +24,7 @@ async function writeDraft<T>(account: string, id: string | undefined, run: () =>
   }
 }
 
-async function draftBody(accountId: string, input: ComposeInput, files: File[]) {
-  const problem = attachmentError(files);
-  if (problem) throw new Error(problem);
+export function composeFields(input: ComposeInput) {
   const form = new FormData();
   if (input.from) form.set("from", input.from);
   form.set("to", input.to);
@@ -40,9 +38,23 @@ async function draftBody(accountId: string, input: ComposeInput, files: File[]) 
   if (input.forwardOf) form.set("forwardOf", input.forwardOf);
   if (input.draftId) form.set("draftId", input.draftId);
   if (input.sendId) form.set("sendId", input.sendId);
+  if (input.draftVersion) form.set("draftVersion", input.draftVersion);
+  return form;
+}
+
+async function draftBody(
+  accountId: string,
+  input: ComposeInput,
+  files: File[],
+  demoMode: boolean,
+  queued: boolean,
+) {
+  const problem = attachmentError(files);
+  if (problem) throw new Error(problem);
+  const form = composeFields(input);
   const fields = new Blob([...form.values()]).size;
   const size = files.reduce((sum, file) => sum + file.size, fields);
-  if (files.length && size > MAX_DIRECT_BYTES) {
+  if (files.length && !demoMode && (queued || size > MAX_DIRECT_BYTES)) {
     form.set(
       "attachmentUploadIds",
       (await uploadAttachments(files, accountId)).join(","),
@@ -53,11 +65,17 @@ async function draftBody(accountId: string, input: ComposeInput, files: File[]) 
   return { body: form, keepalive: size < KEEPALIVE_BYTES };
 }
 
-async function postDraft(accountId: string, input: ComposeInput, files: File[]) {
+async function postDraft(
+  accountId: string,
+  input: ComposeInput,
+  files: File[],
+  demoMode: boolean,
+  queued: boolean,
+) {
   try {
     return await fetch(
       `/api/mail/drafts?account=${encodeURIComponent(accountId)}`,
-      { method: "POST", ...await draftBody(accountId, input, files) },
+      { method: "POST", ...await draftBody(accountId, input, files, demoMode, queued) },
     );
   } catch (error) {
     // Browsers report a lost connection as a TypeError with internal wording.
@@ -69,24 +87,36 @@ async function postDraft(accountId: string, input: ComposeInput, files: File[]) 
   }
 }
 
-export async function persistDraft(
+async function saveDraft(
   accountId: string,
   input: ComposeInput,
   files: File[],
-): Promise<string> {
-  return writeDraft(accountId, input.draftId, () => saveDraft(accountId, input, files));
+  demoMode: boolean,
+  queued = false,
+) {
+  return writeDraft(accountId, input.draftId, async () => {
+    const response = await postDraft(accountId, input, files, demoMode, queued);
+    const result = (await response.json().catch(() => null)) as {
+      id?: string;
+      version?: string;
+      error?: string;
+    } | null;
+    if (!response.ok || !result?.id) {
+      throw new Error(result?.error ?? "Unable to save this draft.");
+    }
+    return { id: result.id, version: result.version };
+  });
 }
 
-async function saveDraft(accountId: string, input: ComposeInput, files: File[]): Promise<string> {
-  const response = await postDraft(accountId, input, files);
-  const result = (await response.json().catch(() => null)) as {
-    id?: string;
-    error?: string;
-  } | null;
-  if (!response.ok || !result?.id) {
-    throw new Error(result?.error ?? "Unable to save this draft.");
-  }
-  return result.id;
+export async function persistDraft(accountId: string, input: ComposeInput, files: File[], demoMode = false) {
+  return (await saveDraft(accountId, input, files, demoMode)).id;
+}
+
+export async function saveQueuedDraft(accountId: string, input: ComposeInput, files: File[], demoMode: boolean) {
+  // Give a reply's recovery copy its own thread, separate from the live conversation.
+  const draft = await saveDraft(accountId, { ...input, threadId: undefined, draftVersion: undefined }, files, demoMode, true);
+  if (!draft.version) throw new Error("Message saved in Drafts. Reload before sending.");
+  return { ...input, draftId: draft.id, draftVersion: draft.version };
 }
 
 export async function removeDraft(accountId: string, draftId: string) {

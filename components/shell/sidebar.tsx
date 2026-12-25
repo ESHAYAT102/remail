@@ -331,9 +331,9 @@ export function Sidebar({
 
   useEffect(() => {
     const openCreateFolder = () => setCreateOpen(true);
-    window.addEventListener("redakt:create-folder", openCreateFolder);
+    window.addEventListener("remail:create-folder", openCreateFolder);
     return () =>
-      window.removeEventListener("redakt:create-folder", openCreateFolder);
+      window.removeEventListener("remail:create-folder", openCreateFolder);
   }, []);
 
   return (

@@ -110,12 +110,13 @@ export function ThreadView({
   onSendNow,
   onSettled,
   recalled,
+  recalledFiles,
   mode,
   animateComposerEntrance,
   onMode,
   onSend,
   loadRemoteImages,
-  includeRedaktFooter,
+  includeRemailFooter,
   theme,
 }: {
   accountId: string;
@@ -130,15 +131,16 @@ export function ThreadView({
   onSendNow: (id: string) => void;
   onSettled: (id: string) => void;
   recalled: ComposeInput | null;
+  recalledFiles?: File[];
   mode: ReplyMode | null;
   animateComposerEntrance: boolean;
   onMode: (mode: ReplyMode | null) => void;
   onSend: (input: ComposeInput, files?: File[]) => Promise<string | null>;
   loadRemoteImages: boolean;
-  includeRedaktFooter: boolean;
+  includeRemailFooter: boolean;
   theme: ThemePreference;
 }) {
-  const { domain } = useMailShell();
+  const { demoMode, domain } = useMailShell();
   const last = detail.messages[detail.messages.length - 1];
   const ownEmails = useMemo(
     () => ownAddressList(...knownEmails, senderEmail),
@@ -375,6 +377,7 @@ export function ThreadView({
             <CompactComposer
               key={`${answering.id}-${recalledReply ? "recalled" : "new"}`}
               accountId={accountId}
+              demoMode={demoMode}
               mode={mode}
               heading={actionLabel[mode]}
               original={answering}
@@ -385,10 +388,11 @@ export function ThreadView({
                       mode,
                       answering,
                       { ownEmails, ownDomains, defaultFrom: senderEmail },
-                      includeRedaktFooter,
+                      includeRemailFooter,
                     )
               }
               sending={sending}
+              recalledFiles={recalledFiles}
               animateEntrance={animateComposerEntrance}
               onSend={onSend}
               onClose={() => onMode(null)}

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, gt, lte, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lte, ne, or, sql } from "drizzle-orm";
 import type { CreateEmailOptions } from "resend";
 import { getDb, retryTransaction } from "@/lib/db";
 import {
@@ -401,6 +401,22 @@ export function createResendProvider(
       const changed = await database.update(hostedMessages).set({ folder: destination }).where(and(eq(hostedMessages.userId, user.id), eq(hostedMessages.threadId, id), ne(hostedMessages.folder, "drafts"))).returning({ id: hostedMessages.id });
       return changed.length > 0;
     },
+    async findSentByRequest(sendId) {
+      if (!/^[\w-]{1,128}$/.test(sendId)) return null;
+      const [message] = await database.select({
+        id: hostedMessages.id,
+        threadId: hostedMessages.threadId,
+        receivedAt: hostedMessages.receivedAt,
+      }).from(hostedMessages).where(and(
+        eq(hostedMessages.userId, user.id),
+        eq(hostedMessages.direction, "outbound"),
+        ne(hostedMessages.folder, "drafts"),
+        sql`${hostedMessages.headers}->>'remailSendId' = ${sendId}`,
+      )).limit(1);
+      return message
+        ? { id: message.id, threadId: message.threadId, sentAt: message.receivedAt.toISOString() }
+        : null;
+    },
     async send(rawInput) {
       const input = storableInput(rawInput);
       if (input.sendId !== undefined && !/^[\w-]{1,128}$/.test(input.sendId)) {
@@ -462,6 +478,9 @@ export function createResendProvider(
                 eq(hostedMessages.userId, user.id),
                 eq(hostedMessages.id, input.draftId),
                 eq(hostedMessages.folder, "drafts"),
+                input.draftVersion
+                  ? eq(hostedMessages.receivedAt, new Date(input.draftVersion))
+                  : undefined,
               ),
             );
         }
@@ -482,7 +501,9 @@ export function createResendProvider(
           threadId, direction: "outbound", folder: newerInbound?.folder ?? "sent", unread: false,
           from: { name: user.name, email: sender }, to: parseAddressList(input.to),
           cc: parseAddressList(input.cc), bcc: parseAddressList(input.bcc), subject: input.subject,
-          text, html, headers: headers ?? {}, receivedAt: sentAt,
+          text, html,
+          headers: { ...headers, ...(input.sendId && { remailSendId: input.sendId }) },
+          receivedAt: sentAt,
         }).onConflictDoNothing({ target: hostedMessages.providerEmailId }).returning({ id: hostedMessages.id });
         if (!inserted) {
           // An earlier attempt was already recorded; report that message.
@@ -637,7 +658,7 @@ export function createResendProvider(
           );
         }
       });
-      return { id };
+      return { id, version: now.toISOString() };
     },
     async deleteDraft(id) {
       const deleted = await database

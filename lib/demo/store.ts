@@ -47,7 +47,7 @@ type GlobalStore = {
 };
 
 const globalForStore = globalThis as typeof globalThis & {
-  __redaktDemo?: GlobalStore;
+  __remailDemo?: GlobalStore;
 };
 
 function hashPassword(password: string, salt = randomBytes(16).toString("hex")) {
@@ -76,10 +76,10 @@ function emptyStore(): DemoFile {
 }
 
 function seed(data: DemoFile) {
-  if (data.users.some((user) => user.email === "ada@redakt.local")) return;
+  if (data.users.some((user) => user.email === "ada@remail.local")) return;
   data.users.push({
     id: "demo",
-    email: "ada@redakt.local",
+    email: "ada@remail.local",
     name: "Ada Meridian",
     passwordHash: hashPassword("demo"),
     mailboxSecret: "demo",
@@ -87,7 +87,7 @@ function seed(data: DemoFile) {
 }
 
 function load(): DemoFile {
-  const slot = (globalForStore.__redaktDemo ??= { data: emptyStore(), loaded: false });
+  const slot = (globalForStore.__remailDemo ??= { data: emptyStore(), loaded: false });
   if (slot.loaded) {
     slot.data.preferences ??= {};
     slot.data.collections ??= {};

@@ -232,7 +232,7 @@ function emailChrome(allowRemoteImages: boolean, theme: ThemePreference) {
     <meta name="color-scheme" content="${colorScheme}" />
     <meta name="supported-color-schemes" content="light dark" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${imageSources}; media-src data: blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; object-src 'none';" />
-    <style data-redakt-fallback>
+    <style data-remail-fallback>
       :root { color-scheme: ${colorScheme}; }
       html, body { margin: 0; padding: 0; background: transparent; }
       body {
@@ -260,8 +260,9 @@ function emailChrome(allowRemoteImages: boolean, theme: ThemePreference) {
         color: oklch(0.48 0.006 240);
         border-inline-start: 2px solid oklch(0.86 0.003 240);
       }
-      .redakt-composer { white-space: pre-wrap; }
-      .redakt-composer p { margin: 0; }
+      /* Matched by suffix: mail sent before the rename carries an older prefix. */
+      [class$="-composer"] { white-space: pre-wrap; }
+      [class$="-composer"] p { margin: 0; }
       @media (prefers-color-scheme: dark) {
         body { color: oklch(0.96 0.001 240); }
         a { color: oklch(0.787 0.119 305); }
