@@ -743,14 +743,19 @@ export function StandaloneComposer({
     ) as HTMLInputElement | null;
     const pending = field?.value.trim();
     const to = pending ? [draft.to, pending].filter(Boolean).join(", ") : draft.to;
-    // Finish a pending autosave first so the queue updates the same draft.
-    await saveChain.current;
-    const error = await onSend({ ...draft, to, draftId: draftIdRef.current }, files);
-    submitting.current = false;
-    setPreparing(false);
+    let error: string | null;
+    try {
+      // Finish a pending autosave first so the queue updates the same draft.
+      await saveChain.current;
+      error = await onSend({ ...draft, to, draftId: draftIdRef.current }, files);
+    } finally {
+      submitting.current = false;
+      setPreparing(false);
+    }
     if (error) {
       setSendError(error);
-      field?.focus();
+      // The field cannot take focus until the composer is no longer inert.
+      requestAnimationFrame(() => field?.focus());
       return;
     }
     reset();
@@ -868,6 +873,7 @@ export function StandaloneComposer({
           >
             <div
               {...stylex.props(styles.body)}
+              inert={preparing}
               onDragOver={onDragOver}
               onDragEnter={onDragEnter}
               onDragLeave={onDragLeave}
@@ -940,7 +946,7 @@ export function StandaloneComposer({
                 {sendError}
               </div>
             ) : null}
-            <div {...stylex.props(styles.foot)}>
+            <div {...stylex.props(styles.foot)} inert={preparing}>
               <div {...stylex.props(styles.tools)}>
                 <input
                   ref={fileRef}

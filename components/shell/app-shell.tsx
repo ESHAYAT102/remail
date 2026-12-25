@@ -787,6 +787,8 @@ export function AppShell({
   );
 
   const clearRecalled = useCallback(() => setRecalled(null), []);
+  // A recalled reply belongs to its thread's composer, not this one.
+  const recalledMessage = recalled?.input.inReplyTo ? null : recalled;
 
   const closeTabs = useCallback(
     (ids: string[]) => {
@@ -1080,7 +1082,7 @@ export function AppShell({
           </div>
         </main>
         <StandaloneComposer
-          key={`${composerSession}:${composerDraft?.draftId ?? recalled?.id ?? "new"}:${preferences.includeRemailFooter}`}
+          key={`${composerSession}:${composerDraft?.draftId ?? recalledMessage?.id ?? "new"}:${preferences.includeRemailFooter}`}
           accountId={account.id}
           senderEmail={defaultSenderEmail(
             account.email,
@@ -1092,13 +1094,13 @@ export function AppShell({
           open={composeOpen}
           sending={sending}
           demoMode={demoMode}
-          recalledFiles={recalled?.files}
+          recalledFiles={recalledMessage?.files}
           initial={
             composerDraft ??
-            recalled?.input ??
+            recalledMessage?.input ??
             emptyComposeInput(preferences.includeRemailFooter)
           }
-          recalled={recalled?.input ?? null}
+          recalled={recalledMessage?.input ?? null}
           onOpenChange={(next) => {
             if (!next) {
               setRecalled(null);

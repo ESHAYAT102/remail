@@ -352,6 +352,7 @@ export function ThreadView({
           {mode ? (
             <CompactComposer
               key={`${mode}-${last.id}-${recalled ? "recalled" : "new"}`}
+              accountId={accountId}
               mode={mode}
               heading={actionLabel[mode]}
               initial={

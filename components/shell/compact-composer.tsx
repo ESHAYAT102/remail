@@ -14,6 +14,7 @@ import {
 } from "@/components/mail/rich-text-editor";
 import { SenderField } from "@/components/mail/sender-alias-input";
 import { addRemailFooter } from "@/lib/mail/composer-footer";
+import { removeDraft } from "@/lib/mail/draft-client";
 import { isOwnAddress } from "@/lib/mail/identity";
 import { colors, elevation, fonts, radius, space } from "@/theme/tokens.stylex";
 import { useFileDrop } from "./use-file-drop";
@@ -496,6 +497,7 @@ function AddressField({
 }
 
 export function CompactComposer({
+  accountId,
   mode,
   heading,
   initial,
@@ -505,6 +507,7 @@ export function CompactComposer({
   onSend,
   onClose,
 }: {
+  accountId: string;
   mode: "reply" | "replyAll" | "forward";
   heading: string;
   initial: ComposeInput;
@@ -546,7 +549,8 @@ export function CompactComposer({
   }, [animateEntrance]);
 
   const dirty = Boolean(
-    draft.from !== initial.from ||
+    draft.draftId ||
+      draft.from !== initial.from ||
       draft.to !== initial.to ||
       draft.cc !== initial.cc ||
       draft.bcc !== initial.bcc ||
@@ -560,6 +564,22 @@ export function CompactComposer({
     else onClose();
   };
 
+  const discardDraft = async () => {
+    // A recalled reply still has the copy that was saved with its files.
+    if (draft.draftId) {
+      try {
+        await removeDraft(accountId, draft.draftId);
+      } catch (error) {
+        setSendError(
+          error instanceof Error ? error.message : "Unable to discard this draft.",
+        );
+        return false;
+      }
+    }
+    onClose();
+    return true;
+  };
+
   const submit = async () => {
     if (sending) return;
     const pending = (
@@ -569,8 +589,8 @@ export function CompactComposer({
     const error = await onSend({ ...draft, to }, files);
     if (error) {
       setSendError(error);
-      const field = document.getElementById("reply-to");
-      if (field) field.focus();
+      // The field cannot take focus until the composer is no longer inert.
+      requestAnimationFrame(() => document.getElementById("reply-to")?.focus());
       return;
     }
     onClose();
@@ -594,7 +614,7 @@ export function CompactComposer({
         description="This draft and its attachments will be permanently deleted."
         confirmLabel="Discard draft"
         onOpenChange={setDiscardOpen}
-        onConfirm={onClose}
+        onConfirm={discardDraft}
       />
       <div {...stylex.props(styles.heading)}>{heading}</div>
       {draft.from !== undefined ? (
