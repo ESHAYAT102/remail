@@ -275,8 +275,9 @@ export function usePendingSend(options: PendingSendOptions) {
   useEffect(() => controller.subscribe(setPending), [controller]);
 
   useEffect(() => {
-    const flush = (event: PageTransitionEvent) => {
-      if (event.persisted) return;
+    // Also hand off when the page may be kept in the back/forward cache: it can
+    // be evicted without another event, and flushed items never send twice.
+    const flush = () => {
       controller.flush((url, body) => navigator.sendBeacon(url, body));
     };
     window.addEventListener("pagehide", flush);
