@@ -53,9 +53,9 @@ const styles = stylex.create({
     minWidth: 0,
     position: "relative",
     display: "flex",
-    /* Keep the active tab above the edge fade without letting its sticky
-       z-index escape this component and compete with portalled overlays. */
-    isolation: "isolate",
+    /* Paint the active tab and its curved shoulders above the pane's shadow.
+       Keep the tab and the edge fades in the same stacking context. */
+    zIndex: 1,
   },
   tabs: {
     flex: 1,

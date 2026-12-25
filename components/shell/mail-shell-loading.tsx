@@ -33,6 +33,9 @@ const styles = stylex.create({
   },
   tabBar: {
     display: "flex",
+    position: "relative",
+    /* Match the live rail so the pane shadow stays behind the active tab. */
+    zIndex: 1,
     alignItems: "flex-end",
     minHeight: 36,
     paddingInlineEnd: 4,
