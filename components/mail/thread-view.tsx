@@ -108,6 +108,7 @@ export function ThreadView({
   onSendNow,
   onSettled,
   recalled,
+  recalledFiles,
   mode,
   animateComposerEntrance,
   onMode,
@@ -128,6 +129,7 @@ export function ThreadView({
   onSendNow: (id: string) => void;
   onSettled: (id: string) => void;
   recalled: ComposeInput | null;
+  recalledFiles?: File[];
   mode: ReplyMode | null;
   animateComposerEntrance: boolean;
   onMode: (mode: ReplyMode | null) => void;
@@ -350,6 +352,7 @@ export function ThreadView({
           {mode ? (
             <CompactComposer
               key={`${mode}-${last.id}-${recalled ? "recalled" : "new"}`}
+              accountId={accountId}
               mode={mode}
               heading={actionLabel[mode]}
               initial={
@@ -365,6 +368,7 @@ export function ThreadView({
                     )
               }
               sending={sending}
+              recalledFiles={recalledFiles}
               animateEntrance={animateComposerEntrance}
               onSend={onSend}
               onClose={() => onMode(null)}

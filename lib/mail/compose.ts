@@ -1,4 +1,4 @@
-import type { ComposeAttachment, ComposeInput } from "./types";
+import type { ComposeAttachment, ComposeInput, ThreadDetail } from "./types";
 import { MailError } from "./errors.ts";
 import { sanitizeEmailHtml } from "../render/sanitize.ts";
 
@@ -69,6 +69,7 @@ export async function composeFromRequest(
         inReplyTo: String(form.get("inReplyTo") ?? "") || undefined,
         threadId: String(form.get("threadId") ?? "") || undefined,
         draftId: String(form.get("draftId") ?? "") || undefined,
+        draftVersion: String(form.get("draftVersion") ?? "") || undefined,
         attachments: files.length ? await filesToAttachments(files) : undefined,
       }, options),
       attachmentUploadIds: uploadIds,
@@ -104,6 +105,10 @@ export function validateComposeInput(
   const inReplyTo = stringField(input.inReplyTo, "reply", 512);
   const threadId = stringField(input.threadId, "thread", 512);
   const draftId = stringField(input.draftId, "draft", 512);
+  const draftVersion = stringField(input.draftVersion, "draft version", 64);
+  if (draftVersion && (!draftId || !Number.isFinite(Date.parse(draftVersion)))) {
+    throw new MailError("Invalid draft version.");
+  }
   const attachments = validateAttachments(input.attachments);
   const cleanHtml = styledComposerHtml(html);
   return {
@@ -117,8 +122,25 @@ export function validateComposeInput(
     inReplyTo,
     threadId,
     draftId,
+    draftVersion,
     attachments: attachments.length > 0 ? attachments : undefined,
   };
+}
+
+// Only reuse files from the exact draft saved for this send. Another tab may
+// have edited it, or sent or discarded it during the undo period.
+export function queuedAttachments(input: ComposeInput, draft: ThreadDetail | null): ComposeAttachment[] {
+  const message = draft?.messages.at(-1);
+  if (!input.draftId || draft?.folder !== "drafts" || draft.draftId !== input.draftId ||
+      message?.id !== input.draftId || message.date !== input.draftVersion || !message.attachments.length) {
+    throw new MailError("This draft changed. Open Drafts to check it before sending.");
+  }
+  return message.attachments.map(({ filename, mimeType, size, content }) => {
+    if (typeof content !== "string" || Buffer.byteLength(content, "base64") !== size) {
+      throw new MailError("Unable to read a saved attachment. Open Drafts and attach it again.");
+    }
+    return { filename, mimeType, size, data: content };
+  });
 }
 
 function styledComposerHtml(value?: string) {

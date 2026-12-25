@@ -217,12 +217,18 @@ export function createPendingSendController(
   const flush = (sendBeacon: (url: string, body: FormData) => boolean) => {
     for (const item of queued.values()) {
       if (item.status !== "queued") continue;
-      const body = options.buildBody(item.input, item.files);
-      if (body instanceof FormData) sendBeacon(options.endpoint, body);
+      // A beacon can reference saved files but cannot complete an upload.
+      // Keep the timer and draft if the browser refuses the handoff.
+      if (item.files.length && !item.input.draftVersion) continue;
+      try {
+        const body = options.buildBody(item.input, item.files);
+        if (body instanceof FormData && sendBeacon(options.endpoint, body)) {
+          forget(item.id);
+        }
+      } catch (error) {
+        reportError("Unable to hand off queued message", error);
+      }
     }
-    for (const id of timers.keys()) clearDeliveryTimer(id);
-    queued.clear();
-    notify();
   };
 
   const dispose = () => {
@@ -269,6 +275,8 @@ export function usePendingSend(options: PendingSendOptions) {
   useEffect(() => controller.subscribe(setPending), [controller]);
 
   useEffect(() => {
+    // Also hand off when the page may be kept in the back/forward cache: it can
+    // be evicted without another event, and flushed items never send twice.
     const flush = () => {
       controller.flush((url, body) => navigator.sendBeacon(url, body));
     };

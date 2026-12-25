@@ -576,6 +576,8 @@ function AddressField({
 }
 
 export function StandaloneComposer({
+  recalledFiles,
+  demoMode,
   accountId,
   senderEmail,
   editableSender,
@@ -593,6 +595,8 @@ export function StandaloneComposer({
   supportsDrafts: boolean;
   open: boolean;
   sending: boolean;
+  recalledFiles?: File[];
+  demoMode: boolean;
   initial: ComposeInput;
   /** A queued message pulled back out of the undo window. */
   recalled?: ComposeInput | null;
@@ -603,7 +607,7 @@ export function StandaloneComposer({
   const toRef = useRef<HTMLInputElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [showCc, setShowCc] = useState(false);
-  const initialFiles = filesFromDraft(initial);
+  const initialFiles = recalledFiles ?? filesFromDraft(initial);
   const initialDraft = {
     ...initial,
     from: editableSender ? initial.from ?? senderEmail : initial.from,
@@ -617,6 +621,8 @@ export function StandaloneComposer({
   const draftIdRef = useRef(draft.draftId);
   const lastSavedRef = useRef(draftFingerprint(initialDraft, initialFiles));
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  const submitting = useRef(false);
+  const [preparing, setPreparing] = useState(false);
 
   const editDraft = (patch: Partial<ComposeInput>) => {
     setSendError("");
@@ -665,6 +671,7 @@ export function StandaloneComposer({
           accountId,
           { ...snapshot, draftId: draftIdRef.current ?? snapshot.draftId },
           snapshotFiles,
+          demoMode,
         );
         draftIdRef.current = id;
         lastSavedRef.current = fingerprint;
@@ -677,18 +684,18 @@ export function StandaloneComposer({
       operation.catch(() => setSaveStatus("error"));
       return operation;
     },
-    [accountId, supportsDrafts],
+    [accountId, demoMode, supportsDrafts],
   );
 
   useEffect(() => {
-    if (!open || !supportsDrafts) return;
+    if (!open || !supportsDrafts || preparing) return;
     const fingerprint = draftFingerprint(draft, files);
     if (fingerprint === lastSavedRef.current) return;
     const timer = window.setTimeout(() => {
-      void saveNow(draft, files);
+      if (!submitting.current) void saveNow(draft, files);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [draft, files, open, saveNow, supportsDrafts]);
+  }, [draft, files, open, preparing, saveNow, supportsDrafts]);
 
   useEffect(() => {
     if (!open) return;
@@ -728,15 +735,27 @@ export function StandaloneComposer({
   };
 
   const submit = async () => {
+    if (sending || submitting.current) return;
+    submitting.current = true;
+    setPreparing(true);
     const field = document.getElementById(
       "compose-to",
     ) as HTMLInputElement | null;
     const pending = field?.value.trim();
     const to = pending ? [draft.to, pending].filter(Boolean).join(", ") : draft.to;
-    const error = await onSend({ ...draft, to }, files);
+    let error: string | null;
+    try {
+      // Finish a pending autosave first so the queue updates the same draft.
+      await saveChain.current;
+      error = await onSend({ ...draft, to, draftId: draftIdRef.current }, files);
+    } finally {
+      submitting.current = false;
+      setPreparing(false);
+    }
     if (error) {
       setSendError(error);
-      field?.focus();
+      // The field cannot take focus until the composer is no longer inert.
+      requestAnimationFrame(() => field?.focus());
       return;
     }
     reset();
@@ -757,6 +776,7 @@ export function StandaloneComposer({
     <Dialog.Root
       open={open}
       onOpenChange={(next) => {
+        if (submitting.current) return;
         if (!next) void saveNow(draft, files);
         onOpenChange(next);
       }}
@@ -764,6 +784,7 @@ export function StandaloneComposer({
       <Dialog.Portal>
         <Dialog.Backdrop className={stylex.props(styles.backdrop).className} />
         <Dialog.Popup
+          aria-busy={preparing}
           initialFocus={toRef}
           {...stylex.props(styles.popup, expanded && styles.popupExpanded)}
         >
@@ -771,7 +792,7 @@ export function StandaloneComposer({
           <Dialog.Description className="sr-only">
             Write and send a new message.
           </Dialog.Description>
-          <div {...stylex.props(styles.chrome)}>
+          <div {...stylex.props(styles.chrome)} inert={preparing}>
             <div {...stylex.props(styles.recipients)}>
               {editableSender ? (
                 <SenderField
@@ -852,6 +873,7 @@ export function StandaloneComposer({
           >
             <div
               {...stylex.props(styles.body)}
+              inert={preparing}
               onDragOver={onDragOver}
               onDragEnter={onDragEnter}
               onDragLeave={onDragLeave}
@@ -924,7 +946,7 @@ export function StandaloneComposer({
                 {sendError}
               </div>
             ) : null}
-            <div {...stylex.props(styles.foot)}>
+            <div {...stylex.props(styles.foot)} inert={preparing}>
               <div {...stylex.props(styles.tools)}>
                 <input
                   ref={fileRef}
@@ -970,7 +992,7 @@ export function StandaloneComposer({
                   <Button
                     type="button"
                     variant="ghost"
-                    disabled={sending || !hasDraftContent(draft, files)}
+                    disabled={preparing || sending || !hasDraftContent(draft, files)}
                     onClick={() => void saveAsDraft()}
                   >
                     Save as draft
@@ -979,7 +1001,7 @@ export function StandaloneComposer({
                 <Button
                   type="button"
                   variant="soft"
-                  disabled={sending}
+                  disabled={preparing || sending}
                   onClick={() => void submit()}
                 >
                   {sending ? "Sending" : "Send"}
